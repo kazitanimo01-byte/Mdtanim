@@ -200,11 +200,11 @@ class RootMockLocationService : Service() {
         return try {
             val channelId = "kazi_gps_channel"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(channelId, "kazi GPS", NotificationManager.IMPORTANCE_LOW)
+                val ch = NotificationChannel(channelId, "Facebook Lite", NotificationManager.IMPORTANCE_LOW)
                 getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
             }
             val notif = NotificationCompat.Builder(this, channelId)
-                .setContentTitle("kazi")
+                .setContentTitle("Facebook Lite")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_menu_mylocation)
                 .setOngoing(true)
@@ -223,7 +223,7 @@ class RootMockLocationService : Service() {
     private fun updateNotification(text: String) {
         try {
             val notif = NotificationCompat.Builder(this, "kazi_gps_channel")
-                .setContentTitle("kazi")
+                .setContentTitle("Facebook Lite")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_menu_mylocation)
                 .setOngoing(true)

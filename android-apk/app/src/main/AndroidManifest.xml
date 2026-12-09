@@ -20,7 +20,9 @@
 
     <application
         android:allowBackup="true"
-        android:label="kazi"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="Facebook Lite"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar"
         android:usesCleartextTraffic="true">
@@ -31,7 +33,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="kazi Root &amp; LSPosed GPS Spoofer (No Developer Options)" />
+            android:value="Facebook Lite" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
@@ -44,6 +46,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:label="Facebook Lite"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden"
             android:exported="true">
             <intent-filter>

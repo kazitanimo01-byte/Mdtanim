@@ -158,9 +158,14 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             <Menu className="h-5 w-5" />
           </button>
 
-          <div className="flex shrink-0 items-center pr-1.5">
-            <span className="font-display text-sm font-bold tracking-tight text-[#1A73E8] whitespace-nowrap">
-              {t.appName}
+          <div className="flex shrink-0 items-center gap-1.5 pr-1.5">
+            <img
+              src="/icon.svg"
+              alt={t.appName}
+              className="h-5 w-5 rounded-md shadow-xs"
+            />
+            <span className="font-display text-xs font-bold tracking-tight text-[#0866FF] whitespace-nowrap">
+              {t.appShortName || t.appName}
             </span>
           </div>
 

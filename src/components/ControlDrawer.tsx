@@ -1146,7 +1146,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-slate-900 px-2.5 text-xs font-semibold text-white whitespace-nowrap"
               >
                 <ChevronUp className="h-4 w-4" />
-                <span>{t.appName}</span>
+                <span>{t.appShortName || t.appName}</span>
               </button>
             </div>
           </div>

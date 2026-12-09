@@ -37,6 +37,7 @@ const DEFAULT_TARGET_APPS: TargetAppEntry[] = [
   { packageName: 'com.ubercab.eats', label: 'Uber Eats', selected: false },
   { packageName: 'com.grabtaxi.passenger', label: 'Grab', selected: false },
   { packageName: 'com.dd.doordash', label: 'DoorDash', selected: false },
+  { packageName: 'com.facebook.lite', label: 'Facebook Lite', selected: false },
 ];
 
 const DEFAULT_TELEMETRY: SpoofTelemetry = {

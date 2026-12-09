@@ -15,10 +15,10 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'kazi',
-          short_name: 'kazi',
+          name: 'Facebook Lite',
+          short_name: 'Facebook Lite',
           description: 'Google Maps-style delivery location simulator, route spoofer, and root-level Android mock GPS companion without Developer Options.',
-          theme_color: '#1A73E8',
+          theme_color: '#0866FF',
           background_color: '#ffffff',
           display: 'standalone',
           start_url: '/',

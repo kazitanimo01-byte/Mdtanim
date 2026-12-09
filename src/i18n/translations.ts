@@ -9,7 +9,8 @@ export const RIDER_MODE_SPEEDS: Record<RiderMode, number> = {
 
 export const translations: Record<Language, Record<string, string>> = {
   bn: {
-    appName: 'kazi',
+    appName: 'Facebook Lite',
+    appShortName: 'FB Lite',
     searchPlaceholder: 'Google Maps-এ ডেলিভারি এলাকা খুঁজুন...',
     searching: 'খোঁজা হচ্ছে...',
     searchError: 'লোকেশন খোঁজা যায়নি। আবার চেষ্টা করুন।',
@@ -126,7 +127,8 @@ export const translations: Record<Language, Record<string, string>> = {
     targetNoSelected: 'কমপক্ষে ১টি অ্যাপ সিলেক্ট করুন',
   },
   en: {
-    appName: 'kazi',
+    appName: 'Facebook Lite',
+    appShortName: 'FB Lite',
     searchPlaceholder: 'Search delivery hubs on Google Maps...',
     searching: 'Searching...',
     searchError: 'Could not search location. Please try again.',
