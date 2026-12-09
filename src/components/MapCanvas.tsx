@@ -1,0 +1,251 @@
+import React, { useState } from 'react';
+import {
+  AdvancedMarker,
+  Map as GoogleMap,
+  MapMouseEvent,
+  Pin,
+  useMap,
+} from '@vis.gl/react-google-maps';
+import { Crosshair, Layers, LocateFixed, Minus, Plus } from 'lucide-react';
+import type { LatLngLiteral, MapLayerType, MapPickTarget } from '../types/location';
+
+interface MapCanvasProps {
+  t: Record<string, string>;
+  center: LatLngLiteral;
+  spoofPosition: LatLngLiteral;
+  bearing: number;
+  isSpoofing: boolean;
+  mapLayer: MapLayerType;
+  onChangeLayer: (layer: MapLayerType) => void;
+  origin: LatLngLiteral | null;
+  destination: LatLngLiteral | null;
+  pickTarget: MapPickTarget;
+  onMapClickCoordinates: (coords: LatLngLiteral) => void;
+  drawerOpen: boolean;
+}
+
+export const MapCanvas: React.FC<MapCanvasProps> = ({
+  t,
+  center,
+  spoofPosition,
+  bearing,
+  isSpoofing,
+  mapLayer,
+  onChangeLayer,
+  origin,
+  destination,
+  pickTarget,
+  onMapClickCoordinates,
+  drawerOpen,
+}) => {
+  const map = useMap();
+  const [layersOpen, setLayersOpen] = useState(false);
+
+  const handleMapClick = (ev: MapMouseEvent) => {
+    const latLng = ev.detail.latLng;
+    if (!latLng) return;
+    onMapClickCoordinates({
+      lat: Number(latLng.lat.toFixed(6)),
+      lng: Number(latLng.lng.toFixed(6)),
+    });
+  };
+
+  const handleZoom = (delta: number) => {
+    if (!map) return;
+    const current = map.getZoom() ?? 15;
+    map.setZoom(Math.max(2, Math.min(21, current + delta)));
+  };
+
+  const handleRecenterPin = () => {
+    if (!map) return;
+    map.panTo(spoofPosition);
+    if ((map.getZoom() ?? 0) < 15) {
+      map.setZoom(16);
+    }
+  };
+
+  const handleLocateRealGps = () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        };
+        if (map) {
+          map.panTo(coords);
+          map.setZoom(16);
+        }
+        onMapClickCoordinates(coords);
+      },
+      () => {
+        // Ignore geolocation errors silently
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  };
+
+  const layerOptions: Array<{ id: MapLayerType; label: string; previewBg: string }> = [
+    { id: 'roadmap', label: t.layerDefault, previewBg: 'bg-[#e8eef3]' },
+    { id: 'satellite', label: t.layerSatellite, previewBg: 'bg-[#263829]' },
+    { id: 'terrain', label: t.layerTerrain, previewBg: 'bg-[#dce7d5]' },
+    { id: 'hybrid', label: t.layerHybrid, previewBg: 'bg-[#1e2d24]' },
+  ];
+
+  return (
+    <div className="relative h-full w-full">
+      <GoogleMap
+        mapId="DEMO_MAP_ID"
+        defaultCenter={center}
+        defaultZoom={15}
+        mapTypeId={mapLayer}
+        gestureHandling="greedy"
+        disableDefaultUI={true}
+        clickableIcons={false}
+        onClick={handleMapClick}
+        internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+        style={{
+          width: '100%',
+          height: '100%',
+          cursor: pickTarget !== 'none' ? 'crosshair' : 'grab',
+        }}
+      >
+        {/* Origin Marker */}
+        {origin && (
+          <AdvancedMarker position={origin} title="Origin">
+            <Pin background="#16A34A" borderColor="#14532D" glyphColor="#FFFFFF" glyphText="A" />
+          </AdvancedMarker>
+        )}
+
+        {/* Destination Marker */}
+        {destination && (
+          <AdvancedMarker position={destination} title="Destination">
+            <Pin background="#EA4335" borderColor="#991B1B" glyphColor="#FFFFFF" glyphText="B" />
+          </AdvancedMarker>
+        )}
+
+        {/* Spoofed GPS Blue Dot Marker */}
+        <AdvancedMarker position={spoofPosition} title="Spoofed GPS Location" zIndex={50}>
+          <div className="relative flex items-center justify-center">
+            {/* Soft Accuracy Halo */}
+            <div
+              className={`h-14 w-14 rounded-full border transition-colors ${
+                isSpoofing
+                  ? 'border-[#1A73E8]/35 bg-[#1A73E8]/15'
+                  : 'border-slate-400/35 bg-slate-500/15'
+              }`}
+            />
+            {/* Directional Heading Cone */}
+            <div
+              style={{ transform: `rotate(${bearing}deg)` }}
+              className="pointer-events-none absolute inset-0 flex items-start justify-center"
+            >
+              <div
+                className={`mt-0.5 h-0 w-0 border-x-[6px] border-b-[10px] border-x-transparent ${
+                  isSpoofing ? 'border-b-[#1A73E8]/75' : 'border-b-slate-500/60'
+                }`}
+              />
+            </div>
+            {/* Authentic Google Maps Blue Core Dot */}
+            <div
+              className={`absolute h-4 w-4 rounded-full border-[2.5px] border-white shadow-[0_1px_5px_rgba(0,0,0,0.35)] ${
+                isSpoofing ? 'bg-[#1A73E8]' : 'bg-slate-600'
+              }`}
+            />
+          </div>
+        </AdvancedMarker>
+      </GoogleMap>
+
+      {/* Pick-on-map Banner */}
+      {pickTarget !== 'none' && (
+        <div className="pointer-events-none fixed top-20 left-1/2 z-30 -translate-x-1/2 rounded-full bg-slate-900/90 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur-sm">
+          {pickTarget === 'origin' ? t.pickingOrigin : t.pickingDest}
+        </div>
+      )}
+
+      {/* Bottom-Left: Google Maps-style Layers Card */}
+      <div
+        className={`fixed bottom-6 z-20 hidden transition-all duration-200 md:block ${
+          drawerOpen ? 'left-[404px]' : 'left-4'
+        }`}
+      >
+        {layersOpen && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_rgba(0,0,0,0.2)]">
+            {layerOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  onChangeLayer(opt.id);
+                  setLayersOpen(false);
+                }}
+                className={`flex w-16 flex-col items-center gap-1 rounded-lg p-1.5 text-[11px] font-medium transition-colors ${
+                  mapLayer === opt.id
+                    ? 'bg-blue-50 text-[#1A73E8] ring-1 ring-[#1A73E8]'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <div
+                  className={`h-9 w-12 rounded border border-black/10 ${opt.previewBg}`}
+                />
+                <span className="truncate">{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setLayersOpen((v) => !v)}
+          className="flex h-16 w-16 flex-col items-center justify-center gap-1 rounded-xl border-2 border-white bg-white/95 text-slate-700 shadow-[0_2px_8px_rgba(0,0,0,0.28)] transition-transform hover:scale-[1.02]"
+        >
+          <Layers className="h-5 w-5 text-slate-700" />
+          <span className="text-[11px] font-semibold">{t.layerDefault}</span>
+        </button>
+      </div>
+
+      {/* Bottom-Right: Google Maps-style Recenter, My Location, and Zoom Controls */}
+      <div className="fixed bottom-24 right-4 z-20 flex flex-col items-center gap-2.5 md:bottom-6">
+        <button
+          type="button"
+          onClick={handleRecenterPin}
+          title={t.recenterPin}
+          aria-label={t.recenterPin}
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#1A73E8] shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors hover:bg-slate-50"
+        >
+          <Crosshair className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleLocateRealGps}
+          title={t.myLocation}
+          aria-label={t.myLocation}
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-700 shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors hover:bg-slate-50"
+        >
+          <LocateFixed className="h-5 w-5" />
+        </button>
+
+        <div className="hidden flex-col overflow-hidden rounded-lg bg-white shadow-[0_1px_5px_rgba(0,0,0,0.28)] md:flex">
+          <button
+            type="button"
+            onClick={() => handleZoom(1)}
+            aria-label="Zoom in"
+            className="flex h-9 w-9 items-center justify-center text-slate-700 transition-colors hover:bg-slate-100"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+          <div className="h-px w-full bg-slate-200" />
+          <button
+            type="button"
+            onClick={() => handleZoom(-1)}
+            aria-label="Zoom out"
+            className="flex h-9 w-9 items-center justify-center text-slate-700 transition-colors hover:bg-slate-100"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

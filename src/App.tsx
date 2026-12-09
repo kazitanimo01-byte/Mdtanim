@@ -1,0 +1,436 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { APIProvider, useMap } from '@vis.gl/react-google-maps';
+import { ControlDrawer } from './components/ControlDrawer';
+import { JoystickPad } from './components/JoystickPad';
+import { MapCanvas } from './components/MapCanvas';
+import { SearchBar } from './components/SearchBar';
+import { useRouteCalculator } from './hooks/useRouteCalculator';
+import { RIDER_MODE_SPEEDS, translations } from './i18n/translations';
+import type {
+  DrawerTab,
+  Language,
+  LatLngLiteral,
+  MapLayerType,
+  MapPickTarget,
+  RiderMode,
+  SavedSpot,
+  SpoofTelemetry,
+} from './types/location';
+import {
+  computeBearingDegrees,
+  interpolateAlongPath,
+  offsetCoordinate,
+} from './utils/geo';
+
+const DEFAULT_CENTER: LatLngLiteral = { lat: 23.8103, lng: 90.4125 };
+const SAVED_SPOTS_KEY = 'kazi_saved_spots_v1';
+
+function loadSavedSpots(): SavedSpot[] {
+  try {
+    const raw = localStorage.getItem(SAVED_SPOTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const KaziWorkspace: React.FC = () => {
+  const map = useMap();
+
+  const [lang, setLang] = useState<Language>('bn');
+  const t = translations[lang];
+
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  const [activeTab, setActiveTab] = useState<DrawerTab>('location');
+  const [mapLayer, setMapLayer] = useState<MapLayerType>('roadmap');
+  const [joystickOpen, setJoystickOpen] = useState(false);
+
+  const [telemetry, setTelemetry] = useState<SpoofTelemetry>({
+    position: DEFAULT_CENTER,
+    bearing: 0,
+    speedKmh: RIDER_MODE_SPEEDS.scooter,
+    accuracyMeters: 3.5,
+    altitudeMeters: 14,
+    jitterEnabled: true,
+    isSpoofing: true,
+  });
+
+  const [savedSpots, setSavedSpots] = useState<SavedSpot[]>(loadSavedSpots);
+
+  // Route states
+  const [origin, setOrigin] = useState<LatLngLiteral | null>(null);
+  const [originLabel, setOriginLabel] = useState('');
+  const [destination, setDestination] = useState<LatLngLiteral | null>(null);
+  const [destinationLabel, setDestinationLabel] = useState('');
+  const [pickTarget, setPickTarget] = useState<MapPickTarget>('none');
+  const [riderMode, setRiderMode] = useState<RiderMode>('scooter');
+
+  const {
+    computeRoute,
+    resetRoute,
+    routeSummary,
+    isLoading: routeLoading,
+    error: routeError,
+  } = useRouteCalculator();
+
+  // Simulation playback states
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [loopRoute, setLoopRoute] = useState(true);
+  const [distanceTraveled, setDistanceTraveled] = useState(0);
+  const distanceTraveledRef = useRef(0);
+  const speedKmhRef = useRef(telemetry.speedKmh);
+  speedKmhRef.current = telemetry.speedKmh;
+
+  // Persist saved spots
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(savedSpots));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [savedSpots]);
+
+  // Sync coordinates directly to Android APK RootMockLocationService when running inside WebView
+  useEffect(() => {
+    const bridge = (
+      window as unknown as {
+        KaziNative?: {
+          updateSpoofLocation?: (
+            lat: number,
+            lng: number,
+            accuracy: number,
+            altitude: number,
+            speedMs: number,
+            bearing: number,
+            jitter: boolean,
+            active: boolean
+          ) => void;
+        };
+      }
+    ).KaziNative;
+
+    if (bridge?.updateSpoofLocation) {
+      bridge.updateSpoofLocation(
+        telemetry.position.lat,
+        telemetry.position.lng,
+        telemetry.accuracyMeters,
+        telemetry.altitudeMeters,
+        telemetry.speedKmh / 3.6,
+        telemetry.bearing,
+        telemetry.jitterEnabled,
+        telemetry.isSpoofing
+      );
+    }
+  }, [telemetry]);
+
+  // Subtle natural GPS jitter when stationary and spoofing is active
+  const [jitterOffset, setJitterOffset] = useState<LatLngLiteral>({ lat: 0, lng: 0 });
+  useEffect(() => {
+    if (!telemetry.isSpoofing || !telemetry.jitterEnabled || isSimulating) {
+      setJitterOffset({ lat: 0, lng: 0 });
+      return;
+    }
+    const id = window.setInterval(() => {
+      setJitterOffset({
+        lat: (Math.random() - 0.5) * 0.000018,
+        lng: (Math.random() - 0.5) * 0.000018,
+      });
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, [telemetry.isSpoofing, telemetry.jitterEnabled, isSimulating]);
+
+  // Route simulation playback loop
+  useEffect(() => {
+    if (!isSimulating || !routeSummary || routeSummary.path.length < 2) return;
+
+    const tickMs = 200;
+    const interval = window.setInterval(() => {
+      const metersPerSec = (speedKmhRef.current * 1000) / 3600;
+      const nextDist = distanceTraveledRef.current + metersPerSec * (tickMs / 1000);
+      const step = interpolateAlongPath(routeSummary.path, nextDist);
+
+      if (step.finished) {
+        if (loopRoute) {
+          distanceTraveledRef.current = 0;
+          setDistanceTraveled(0);
+        } else {
+          distanceTraveledRef.current = step.totalMeters;
+          setDistanceTraveled(step.totalMeters);
+          setIsSimulating(false);
+        }
+      } else {
+        distanceTraveledRef.current = step.clampedDistance;
+        setDistanceTraveled(step.clampedDistance);
+      }
+
+      setTelemetry((prev) => ({
+        ...prev,
+        isSpoofing: true,
+        position: step.position,
+        bearing: step.bearing,
+      }));
+    }, tickMs);
+
+    return () => window.clearInterval(interval);
+  }, [isSimulating, routeSummary, loopRoute]);
+
+  const handleJumpToCoords = useCallback(
+    (coords: LatLngLiteral) => {
+      setIsSimulating(false);
+      setTelemetry((prev) => ({
+        ...prev,
+        isSpoofing: true,
+        bearing: computeBearingDegrees(prev.position, coords),
+        position: coords,
+      }));
+      if (map) {
+        map.panTo(coords);
+      }
+    },
+    [map]
+  );
+
+  const handleMapClickCoordinates = useCallback(
+    (coords: LatLngLiteral) => {
+      if (pickTarget === 'origin') {
+        setOrigin(coords);
+        setOriginLabel(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+        setPickTarget('none');
+        return;
+      }
+      if (pickTarget === 'destination') {
+        setDestination(coords);
+        setDestinationLabel(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+        setPickTarget('none');
+        return;
+      }
+
+      setIsSimulating(false);
+      setTelemetry((prev) => ({
+        ...prev,
+        isSpoofing: true,
+        bearing: computeBearingDegrees(prev.position, coords),
+        position: coords,
+      }));
+    },
+    [pickTarget]
+  );
+
+  const handleJoystickMove = useCallback(
+    (bearingDeg: number, distanceMeters: number) => {
+      setIsSimulating(false);
+      setTelemetry((prev) => {
+        const nextPos = offsetCoordinate(prev.position, bearingDeg, distanceMeters);
+        if (map) {
+          map.panTo(nextPos);
+        }
+        return {
+          ...prev,
+          isSpoofing: true,
+          bearing: bearingDeg,
+          position: nextPos,
+        };
+      });
+    },
+    [map]
+  );
+
+  const handleSaveCurrentSpot = useCallback(
+    (name: string) => {
+      const spot: SavedSpot = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name,
+        address: `${telemetry.position.lat.toFixed(5)}, ${telemetry.position.lng.toFixed(5)}`,
+        lat: telemetry.position.lat,
+        lng: telemetry.position.lng,
+        createdAt: Date.now(),
+      };
+      setSavedSpots((prev) => [spot, ...prev]);
+    },
+    [telemetry.position]
+  );
+
+  const handleDeleteSpot = useCallback((id: string) => {
+    setSavedSpots((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
+  const handleComputeRoute = useCallback(() => {
+    if (!origin || !destination) return;
+    setIsSimulating(false);
+    distanceTraveledRef.current = 0;
+    setDistanceTraveled(0);
+    void computeRoute(origin, destination, riderMode);
+  }, [origin, destination, riderMode, computeRoute]);
+
+  const handleResetSimulation = useCallback(() => {
+    setIsSimulating(false);
+    distanceTraveledRef.current = 0;
+    setDistanceTraveled(0);
+    if (routeSummary && routeSummary.path.length > 0) {
+      setTelemetry((prev) => ({
+        ...prev,
+        position: routeSummary.path[0],
+        bearing:
+          routeSummary.path.length > 1
+            ? computeBearingDegrees(routeSummary.path[0], routeSummary.path[1])
+            : 0,
+      }));
+    } else {
+      resetRoute();
+    }
+  }, [routeSummary, resetRoute]);
+
+  const totalRouteMeters = routeSummary?.distanceMeters ?? 0;
+  const routeProgressPct =
+    totalRouteMeters > 0 ? Math.min(100, (distanceTraveled / totalRouteMeters) * 100) : 0;
+  const remainingMeters = Math.max(0, totalRouteMeters - distanceTraveled);
+
+  const displayPosition: LatLngLiteral = {
+    lat: telemetry.position.lat + jitterOffset.lat,
+    lng: telemetry.position.lng + jitterOffset.lng,
+  };
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#e5e3df]">
+      <MapCanvas
+        t={t}
+        center={DEFAULT_CENTER}
+        spoofPosition={displayPosition}
+        bearing={telemetry.bearing}
+        isSpoofing={telemetry.isSpoofing}
+        mapLayer={mapLayer}
+        onChangeLayer={setMapLayer}
+        origin={origin}
+        destination={destination}
+        pickTarget={pickTarget}
+        onMapClickCoordinates={handleMapClickCoordinates}
+        drawerOpen={drawerOpen}
+      />
+
+      <SearchBar
+        lang={lang}
+        t={t}
+        drawerOpen={drawerOpen}
+        onToggleDrawer={() => setDrawerOpen((v) => !v)}
+        onOpenTab={(tab) => {
+          setActiveTab(tab);
+          setDrawerOpen(true);
+        }}
+        onSelectCoordinates={(coords) => handleJumpToCoords(coords)}
+        isSpoofing={telemetry.isSpoofing}
+        onToggleSpoofing={() =>
+          setTelemetry((prev) => ({ ...prev, isSpoofing: !prev.isSpoofing }))
+        }
+        joystickOpen={joystickOpen}
+        onToggleJoystick={() => setJoystickOpen((v) => !v)}
+        onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+      />
+
+      <ControlDrawer
+        lang={lang}
+        t={t}
+        open={drawerOpen}
+        onToggleOpen={() => setDrawerOpen((v) => !v)}
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        telemetry={telemetry}
+        onToggleSpoofing={() =>
+          setTelemetry((prev) => ({ ...prev, isSpoofing: !prev.isSpoofing }))
+        }
+        onJumpToCoords={handleJumpToCoords}
+        onUpdateTelemetry={(patch) => setTelemetry((prev) => ({ ...prev, ...patch }))}
+        savedSpots={savedSpots}
+        onSaveCurrentSpot={handleSaveCurrentSpot}
+        onDeleteSpot={handleDeleteSpot}
+        origin={origin}
+        originLabel={originLabel}
+        onChangeOriginText={setOriginLabel}
+        onSetOrigin={(coords, label) => {
+          setOrigin(coords);
+          setOriginLabel(label);
+        }}
+        destination={destination}
+        destinationLabel={destinationLabel}
+        onChangeDestText={setDestinationLabel}
+        onSetDestination={(coords, label) => {
+          setDestination(coords);
+          setDestinationLabel(label);
+        }}
+        pickTarget={pickTarget}
+        onChangePickTarget={setPickTarget}
+        riderMode={riderMode}
+        onChangeRiderMode={setRiderMode}
+        onComputeRoute={handleComputeRoute}
+        routeSummary={routeSummary}
+        routeLoading={routeLoading}
+        routeError={routeError}
+        isSimulating={isSimulating}
+        onToggleSimulate={() => {
+          if (!routeSummary || routeSummary.path.length < 2) return;
+          setIsSimulating((v) => !v);
+        }}
+        onResetSimulation={handleResetSimulation}
+        loopRoute={loopRoute}
+        onToggleLoop={() => setLoopRoute((v) => !v)}
+        routeProgressPct={routeProgressPct}
+        remainingMeters={remainingMeters}
+        joystickOpen={joystickOpen}
+        onToggleJoystick={() => setJoystickOpen((v) => !v)}
+        onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+      />
+
+      {joystickOpen && (
+        <JoystickPad
+          title={t.joystickTitle}
+          hint={t.joystickHint}
+          speedKmh={telemetry.speedKmh}
+          isSpoofing={telemetry.isSpoofing}
+          onMove={handleJoystickMove}
+          onClose={() => setJoystickOpen(false)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default function App() {
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
+
+  useEffect(() => {
+    const onQuota = () => setQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden">
+      {quotaExceeded && (
+        <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs text-amber-900 shadow-sm md:text-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-amber-950 underline hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
+      <div className="relative min-h-0 flex-1">
+        <APIProvider apiKey={apiKey} libraries={['places', 'routes', 'marker']}>
+          <KaziWorkspace />
+        </APIProvider>
+      </div>
+    </div>
+  );
+}

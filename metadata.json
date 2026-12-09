@@ -1,0 +1,6 @@
+{
+  "name": "RootGPS — Delivery Location Studio",
+  "description": "Google Maps-style delivery location simulator, route spoofer, and root-level Android mock GPS companion without Developer Options.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
