@@ -1,9 +1,12 @@
-name: Build kazi APK
+name: Build and Release kazi APK
 
 on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -22,8 +25,18 @@ jobs:
           gradle-version: '8.7'
       - name: Build Debug APK
         run: gradle assembleDebug
-      - name: Upload kazi.apk
+      - name: Prepare kazi.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk ../kazi.apk
+      - name: Upload kazi.apk Artifact
         uses: actions/upload-artifact@v4
         with:
           name: kazi-debug-apk
-          path: android-apk/app/build/outputs/apk/debug/app-debug.apk
+          path: kazi.apk
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: kazi v1.0.${{ github.run_number }}
+          files: kazi.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

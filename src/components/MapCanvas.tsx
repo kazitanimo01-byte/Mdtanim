@@ -6,7 +6,7 @@ import {
   Pin,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { Crosshair, Layers, LocateFixed, Minus, Plus } from 'lucide-react';
+import { Crosshair, Layers, Loader2, LocateFixed, Minus, Plus } from 'lucide-react';
 import type { LatLngLiteral, MapLayerType, MapPickTarget } from '../types/location';
 
 interface MapCanvasProps {
@@ -40,6 +40,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 }) => {
   const map = useMap();
   const [layersOpen, setLayersOpen] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locateError, setLocateError] = useState<string | null>(null);
 
   const handleMapClick = (ev: MapMouseEvent) => {
     const latLng = ev.detail.latLng;
@@ -64,24 +66,77 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }
   };
 
+  const applyLocatedCoords = (coords: LatLngLiteral) => {
+    if (map) {
+      map.panTo(coords);
+      map.setZoom(16);
+    }
+    onMapClickCoordinates(coords);
+    setLocating(false);
+    setLocateError(null);
+  };
+
+  const showLocateFailure = () => {
+    setLocating(false);
+    setLocateError(t.locationError || 'Location unavailable');
+    window.setTimeout(() => setLocateError(null), 4500);
+  };
+
   const handleLocateRealGps = () => {
-    if (!navigator.geolocation) return;
+    setLocateError(null);
+
+    // 1. Check native Android APK bridge first if available
+    const bridge = (
+      window as unknown as {
+        KaziNative?: { getRealLocationJson?: () => string };
+      }
+    ).KaziNative;
+    if (bridge?.getRealLocationJson) {
+      try {
+        const raw = bridge.getRealLocationJson();
+        if (raw && raw.includes(',')) {
+          const [latS, lngS] = raw.split(',');
+          const lat = Number(latS);
+          const lng = Number(lngS);
+          if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+            applyLocatedCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+            return;
+          }
+        }
+      } catch {
+        // Fall through to browser geolocation
+      }
+    }
+
+    if (!navigator.geolocation) {
+      showLocateFailure();
+      return;
+    }
+
+    setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const coords = {
+        applyLocatedCoords({
           lat: Number(pos.coords.latitude.toFixed(6)),
           lng: Number(pos.coords.longitude.toFixed(6)),
-        };
-        if (map) {
-          map.panTo(coords);
-          map.setZoom(16);
-        }
-        onMapClickCoordinates(coords);
+        });
       },
       () => {
-        // Ignore geolocation errors silently
+        // Fallback to network / low-accuracy location (works reliably indoors)
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            applyLocatedCoords({
+              lat: Number(pos.coords.latitude.toFixed(6)),
+              lng: Number(pos.coords.longitude.toFixed(6)),
+            });
+          },
+          () => {
+            showLocateFailure();
+          },
+          { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+        );
       },
-      { enableHighAccuracy: true, timeout: 6000 }
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
     );
   };
 
@@ -204,6 +259,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         </button>
       </div>
 
+      {locateError && (
+        <div className="fixed bottom-20 left-1/2 z-40 w-[90%] max-w-sm -translate-x-1/2 rounded-xl bg-slate-900/95 px-4 py-2.5 text-center text-xs font-medium text-white shadow-lg">
+          {locateError}
+        </div>
+      )}
+
       {/* Bottom-Right: Google Maps-style Recenter, My Location, and Zoom Controls */}
       <div className="fixed bottom-24 right-4 z-20 flex flex-col items-center gap-2.5 md:bottom-6">
         <button
@@ -219,11 +280,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         <button
           type="button"
           onClick={handleLocateRealGps}
+          disabled={locating}
           title={t.myLocation}
           aria-label={t.myLocation}
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-700 shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors hover:bg-slate-50"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-700 shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors hover:bg-slate-50 disabled:opacity-75"
         >
-          <LocateFixed className="h-5 w-5" />
+          {locating ? (
+            <Loader2 className="h-5 w-5 animate-spin text-[#1A73E8]" />
+          ) : (
+            <LocateFixed className="h-5 w-5" />
+          )}
         </button>
 
         <div className="hidden flex-col overflow-hidden rounded-lg bg-white shadow-[0_1px_5px_rgba(0,0,0,0.28)] md:flex">

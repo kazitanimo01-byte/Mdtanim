@@ -1,18 +1,41 @@
 package com.kazi.gps
 
+import java.io.DataOutputStream
+
 object RootHelper {
-    fun grantPrivilegedPermissions(packageName: String) {
-        Thread {
-            try {
-                val cmds = listOf(
-                    "cmd appops set $packageName android:mock_location allow",
-                    "pm grant $packageName android.permission.ACCESS_FINE_LOCATION",
-                    "pm grant $packageName android.permission.ACCESS_COARSE_LOCATION",
-                    "settings put global development_settings_enabled 0"
-                ).joinToString(" && ")
-                Runtime.getRuntime().exec(arrayOf("su", "-c", cmds)).waitFor()
-            } catch (_: Exception) {
-            }
-        }.start()
+    @Volatile
+    var hasRoot: Boolean = false
+        private set
+
+    fun grantPrivilegedPermissionsSync(packageName: String): Boolean {
+        return try {
+            val process = Runtime.getRuntime().exec("su")
+            val os = DataOutputStream(process.outputStream)
+            os.writeBytes("cmd appops set $packageName android:mock_location allow\n")
+            os.writeBytes("pm grant $packageName android.permission.ACCESS_FINE_LOCATION 2>/dev/null\n")
+            os.writeBytes("pm grant $packageName android.permission.ACCESS_COARSE_LOCATION 2>/dev/null\n")
+            os.writeBytes("settings put global development_settings_enabled 0 2>/dev/null\n")
+            os.writeBytes("settings put secure mock_location 0 2>/dev/null\n")
+            os.writeBytes("exit\n")
+            os.flush()
+            val exitCode = process.waitFor()
+            hasRoot = (exitCode == 0)
+            hasRoot
+        } catch (_: Exception) {
+            hasRoot = false
+            false
+        }
+    }
+
+    fun publishGlobalFix(payload: String) {
+        try {
+            val process = Runtime.getRuntime().exec("su")
+            val os = DataOutputStream(process.outputStream)
+            os.writeBytes("settings put global kazi_gps_fix \"$payload\"\n")
+            os.writeBytes("exit\n")
+            os.flush()
+            process.waitFor()
+        } catch (_: Exception) {
+        }
     }
 }

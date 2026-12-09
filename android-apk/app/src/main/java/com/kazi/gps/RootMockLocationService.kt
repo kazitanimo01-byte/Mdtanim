@@ -10,13 +10,16 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import java.util.Locale
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.Executors
 import kotlin.random.Random
 
 class RootMockLocationService : Service() {
     private lateinit var locationManager: LocationManager
     private var timer: Timer? = null
+    private val rootExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile private var targetLat = 23.8103
     @Volatile private var targetLng = 90.4125
@@ -26,12 +29,17 @@ class RootMockLocationService : Service() {
     @Volatile private var targetBearing = 0.0f
     @Volatile private var jitterEnabled = true
     @Volatile private var spoofActive = true
+    @Volatile private var providersReady = false
 
     override fun onCreate() {
         super.onCreate()
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
-        createForegroundNotification()
-        registerProvider()
+        createForegroundNotification("Initializing Root GPS...")
+        rootExecutor.execute {
+            RootHelper.grantPrivilegedPermissionsSync(packageName)
+            registerProviders()
+            publishFixToGlobal()
+        }
         startFixTimer()
     }
 
@@ -46,10 +54,39 @@ class RootMockLocationService : Service() {
             jitterEnabled = it.getBooleanExtra("jitter", jitterEnabled)
             spoofActive = it.getBooleanExtra("active", spoofActive)
         }
+        rootExecutor.execute {
+            if (!providersReady) {
+                RootHelper.grantPrivilegedPermissionsSync(packageName)
+                registerProviders()
+            }
+            publishFixToGlobal()
+        }
+        val statusText = if (spoofActive) {
+            String.format(Locale.US, "Active: %.5f, %.5f", targetLat, targetLng)
+        } else {
+            "Paused"
+        }
+        updateNotification(statusText)
         return START_STICKY
     }
 
-    private fun createForegroundNotification() {
+    private fun publishFixToGlobal() {
+        val payload = String.format(
+            Locale.US,
+            "%.6f,%.6f,%.1f,%.1f,%.2f,%.1f,%s,%s",
+            targetLat,
+            targetLng,
+            targetAccuracy,
+            targetAltitude,
+            targetSpeed,
+            targetBearing,
+            jitterEnabled.toString(),
+            spoofActive.toString()
+        )
+        RootHelper.publishGlobalFix(payload)
+    }
+
+    private fun createForegroundNotification(text: String) {
         val channelId = "kazi_gps_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(channelId, "kazi GPS", NotificationManager.IMPORTANCE_LOW)
@@ -57,20 +94,59 @@ class RootMockLocationService : Service() {
         }
         val notif = NotificationCompat.Builder(this, channelId)
             .setContentTitle("kazi")
-            .setContentText("Root GPS Active")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setOngoing(true)
             .build()
         startForeground(101, notif)
     }
 
-    private fun registerProvider() {
-        try {
-            locationManager.addTestProvider(
-                LocationManager.GPS_PROVIDER,
-                false, false, false, false, true, true, true, 1, 2
-            )
-            locationManager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true)
-        } catch (_: Exception) {
+    private fun updateNotification(text: String) {
+        val notif = NotificationCompat.Builder(this, "kazi_gps_channel")
+            .setContentTitle("kazi")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setOngoing(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(101, notif)
+    }
+
+    private fun registerProviders() {
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        var anyOk = false
+        for (provider in providers) {
+            try {
+                try {
+                    locationManager.removeTestProvider(provider)
+                } catch (_: Exception) {}
+                locationManager.addTestProvider(
+                    provider,
+                    false, false, false, false, true, true, true, 1, 2
+                )
+                locationManager.setTestProviderEnabled(provider, true)
+                anyOk = true
+            } catch (_: Exception) {
+            }
+        }
+        providersReady = anyOk
+    }
+
+    private fun buildMockLocation(provider: String): Location {
+        val jLat = if (jitterEnabled) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
+        val jLng = if (jitterEnabled) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
+        return Location(provider).apply {
+            latitude = targetLat + jLat
+            longitude = targetLng + jLng
+            altitude = targetAltitude
+            accuracy = targetAccuracy
+            speed = targetSpeed
+            bearing = targetBearing
+            time = System.currentTimeMillis()
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                bearingAccuracyDegrees = 2.0f
+                speedAccuracyMetersPerSecond = 0.5f
+            }
         }
     }
 
@@ -80,32 +156,21 @@ class RootMockLocationService : Service() {
         timer?.scheduleAtFixedRate(object : TimerTask() {
             override fun run() {
                 if (!spoofActive) return
-                try {
-                    val jLat = if (jitterEnabled) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
-                    val jLng = if (jitterEnabled) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
-                    val loc = Location(LocationManager.GPS_PROVIDER).apply {
-                        latitude = targetLat + jLat
-                        longitude = targetLng + jLng
-                        altitude = targetAltitude
-                        accuracy = targetAccuracy
-                        speed = targetSpeed
-                        bearing = targetBearing
-                        time = System.currentTimeMillis()
-                        elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            bearingAccuracyDegrees = 2.0f
-                            speedAccuracyMetersPerSecond = 0.5f
-                        }
+                if (!providersReady) return
+                for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                    try {
+                        locationManager.setTestProviderLocation(provider, buildMockLocation(provider))
+                    } catch (_: Exception) {
+                        providersReady = false
                     }
-                    locationManager.setTestProviderLocation(LocationManager.GPS_PROVIDER, loc)
-                } catch (_: Exception) {
                 }
             }
-        }, 0L, 1000L)
+        }, 500L, 1000L)
     }
 
     override fun onDestroy() {
         timer?.cancel()
+        rootExecutor.shutdownNow()
         super.onDestroy()
     }
 

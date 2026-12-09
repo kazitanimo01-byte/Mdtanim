@@ -99,8 +99,10 @@ export const translations: Record<Language, Record<string, string>> = {
     showPanel: 'কন্ট্রোল খুলুন',
     apkSectionTitle: 'Android APK ও সরাসরি ইনস্টল',
     apkSectionDesc:
-      'ওয়েব পরিবেশে সরাসরি বাইনারি .apk কম্পাইল করা যায় না, তবে আপনি (১) Android Chrome থেকে "অ্যাপ ইনস্টল" করে সাথে সাথে ফোনে চালাতে পারেন, অথবা (২) নিচে থেকে সম্পূর্ণ Android APK প্রজেক্ট (.zip) ডাউনলোড করে GitHub Actions বা Android Studio দিয়ে ১ ক্লিকে real kazi.apk তৈরি করতে পারেন (যাতে Root ব্রিজ ও WebView আগে থেকেই সেট করা আছে)।',
-    downloadApkZip: 'Android APK প্রজেক্ট (.zip) ডাউনলোড',
+      'আসল কম্পাইল করা kazi.apk (3.1 MB) এখন সরাসরি ডাউনলোডের জন্য প্রস্তুত এবং প্রজেক্টের রুট ফোল্ডারেও (kazi.apk) সংরক্ষিত আছে। ইনস্টল করে Root (su) পারমিশন দিলে ডেভলপার অপশন ছাড়াই ডেলিভারি অ্যাপে ফেক লোকেশন কাজ করবে।',
+    downloadApkDirect: 'সরাসরি kazi.apk ডাউনলোড (3.1 MB)',
+    downloadApkZip: 'Android সোর্স প্রজেক্ট (.zip)',
+    locationError: 'লোকেশন পাওয়া যায়নি—ফোনের GPS ও ব্রাউজার/অ্যাপ লোকেশন পারমিশন চালু করুন।',
   },
   en: {
     appName: 'kazi',
@@ -193,7 +195,9 @@ export const translations: Record<Language, Record<string, string>> = {
     showPanel: 'Open controls',
     apkSectionTitle: 'Android APK & Direct Install',
     apkSectionDesc:
-      'This web environment cannot compile binary .apk files directly, so you can (1) install kazi directly from Android Chrome as an app, or (2) download the full Android Studio + GitHub Actions APK Project (.zip) with built-in Root GPS bridge to compile your signed kazi.apk automatically.',
-    downloadApkZip: 'Download Android APK Project (.zip)',
+      'The compiled kazi.apk (3.1 MB) is ready for direct download and saved in the project root directory (kazi.apk). Install it on your rooted Android device to spoof delivery GPS without Developer Options.',
+    downloadApkDirect: 'Download kazi.apk (3.1 MB)',
+    downloadApkZip: 'Android Source Project (.zip)',
+    locationError: 'Location unavailable—enable GPS and grant Location permission.',
   },
 };

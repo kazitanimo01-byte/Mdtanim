@@ -696,6 +696,14 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
               </div>
               <p className="text-[11px] leading-relaxed text-slate-600">{t.apkSectionDesc}</p>
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <a
+                  href="/kazi.apk"
+                  download="kazi.apk"
+                  className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1A73E8] px-3 text-xs font-semibold text-white hover:bg-[#1557B0] whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{t.downloadApkDirect}</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => {
@@ -709,7 +717,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                     document.body.removeChild(a);
                     URL.revokeObjectURL(url);
                   }}
-                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1A73E8] px-3 text-xs font-semibold text-white hover:bg-[#1557B0] whitespace-nowrap"
+                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>{t.downloadApkZip}</span>
@@ -857,23 +865,23 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
       {/* Mobile Compact Bottom Sheet (< 768px) */}
       <div className="fixed inset-x-0 bottom-0 z-30 md:hidden">
         {!open ? (
-          <div className="flex h-14 items-center justify-between border-t border-slate-200 bg-white/95 px-3 shadow-[0_-4px_16px_rgba(0,0,0,0.12)] backdrop-blur-md">
+          <div className="flex h-14 items-center justify-between gap-1.5 border-t border-slate-200 bg-white/95 px-2.5 shadow-[0_-4px_16px_rgba(0,0,0,0.12)] backdrop-blur-md">
             <button
               type="button"
               onClick={onToggleSpoofing}
-              className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap ${
+              className={`flex h-9 min-w-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold whitespace-nowrap ${
                 telemetry.isSpoofing
                   ? 'bg-[#1A73E8] text-white'
                   : 'bg-slate-100 text-slate-700'
               }`}
             >
-              <Power className="h-3.5 w-3.5" />
-              <span className="font-mono-tabular">
-                {telemetry.position.lat.toFixed(4)}, {telemetry.position.lng.toFixed(4)}
+              <Power className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-mono-tabular">
+                {telemetry.position.lat.toFixed(3)}, {telemetry.position.lng.toFixed(3)}
               </span>
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <PWAInstallButton
                 lang={lang}
                 compact
@@ -886,7 +894,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 type="button"
                 onClick={onToggleJoystick}
                 aria-label={t.joystickToggle}
-                className={`flex h-9 w-9 items-center justify-center rounded-full ${
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
                   joystickOpen ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
                 }`}
               >
@@ -895,7 +903,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
               <button
                 type="button"
                 onClick={onToggleLang}
-                className="flex h-9 items-center justify-center rounded-full bg-slate-100 px-2.5 text-xs font-bold text-slate-700"
+                className="flex h-9 shrink-0 items-center justify-center rounded-full bg-slate-100 px-2 text-xs font-bold text-slate-700"
               >
                 {lang === 'bn' ? 'EN' : 'বাং'}
               </button>
@@ -903,7 +911,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 type="button"
                 onClick={onToggleOpen}
                 aria-label={t.showPanel}
-                className="flex h-9 items-center gap-1 rounded-full bg-slate-900 px-3 text-xs font-semibold text-white whitespace-nowrap"
+                className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-slate-900 px-2.5 text-xs font-semibold text-white whitespace-nowrap"
               >
                 <ChevronUp className="h-4 w-4" />
                 <span>{t.appName}</span>
