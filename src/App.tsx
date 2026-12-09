@@ -15,6 +15,8 @@ import type {
   RiderMode,
   SavedSpot,
   SpoofTelemetry,
+  TargetAppEntry,
+  TargetAppMode,
 } from './types/location';
 import {
   computeBearingDegrees,
@@ -25,6 +27,17 @@ import {
 const DEFAULT_CENTER: LatLngLiteral = { lat: 23.8103, lng: 90.4125 };
 const SAVED_SPOTS_KEY = 'kazi_saved_spots_v1';
 const TELEMETRY_KEY = 'kazi_telemetry_v1';
+const TARGET_APPS_KEY = 'kazi_target_apps_v1';
+
+const DEFAULT_TARGET_APPS: TargetAppEntry[] = [
+  { packageName: 'com.google.android.apps.maps', label: 'Google Maps', selected: true },
+  { packageName: 'com.global.foodpanda.android', label: 'foodpanda', selected: true },
+  { packageName: 'com.pathao.user', label: 'Pathao', selected: false },
+  { packageName: 'com.ubercab', label: 'Uber', selected: false },
+  { packageName: 'com.ubercab.eats', label: 'Uber Eats', selected: false },
+  { packageName: 'com.grabtaxi.passenger', label: 'Grab', selected: false },
+  { packageName: 'com.dd.doordash', label: 'DoorDash', selected: false },
+];
 
 const DEFAULT_TELEMETRY: SpoofTelemetry = {
   position: DEFAULT_CENTER,
@@ -74,6 +87,26 @@ function loadTelemetry(): SpoofTelemetry {
   }
 }
 
+function loadTargetConfig(): { mode: TargetAppMode; apps: TargetAppEntry[] } {
+  try {
+    const raw = localStorage.getItem(TARGET_APPS_KEY);
+    if (!raw) return { mode: 'all', apps: DEFAULT_TARGET_APPS };
+    const parsed = JSON.parse(raw) as {
+      mode?: TargetAppMode;
+      apps?: TargetAppEntry[];
+    };
+    return {
+      mode: parsed.mode === 'selected' ? 'selected' : 'all',
+      apps:
+        Array.isArray(parsed.apps) && parsed.apps.length > 0
+          ? parsed.apps
+          : DEFAULT_TARGET_APPS,
+    };
+  } catch {
+    return { mode: 'all', apps: DEFAULT_TARGET_APPS };
+  }
+}
+
 const KaziWorkspace: React.FC = () => {
   const map = useMap();
 
@@ -90,6 +123,10 @@ const KaziWorkspace: React.FC = () => {
   const [telemetry, setTelemetry] = useState<SpoofTelemetry>(loadTelemetry);
   const [lockWarning, setLockWarning] = useState<string | null>(null);
   const [rootStatus, setRootStatus] = useState<'unknown' | 'granted' | 'missing'>('unknown');
+
+  const initialTargets = loadTargetConfig();
+  const [targetMode, setTargetMode] = useState<TargetAppMode>(initialTargets.mode);
+  const [targetApps, setTargetApps] = useState<TargetAppEntry[]>(initialTargets.apps);
 
   const [savedSpots, setSavedSpots] = useState<SavedSpot[]>(loadSavedSpots);
 
@@ -135,7 +172,60 @@ const KaziWorkspace: React.FC = () => {
     }
   }, [telemetry]);
 
-  // Sync coordinates directly to Android APK RootMockLocationService when running inside WebView
+  // Persist target app config
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        TARGET_APPS_KEY,
+        JSON.stringify({ mode: targetMode, apps: targetApps })
+      );
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [targetMode, targetApps]);
+
+  const reloadPhoneApps = useCallback(() => {
+    const bridge = (
+      window as unknown as {
+        KaziNative?: { getInstalledAppsJson?: () => string };
+      }
+    ).KaziNative;
+    if (!bridge?.getInstalledAppsJson) return;
+    try {
+      const raw = bridge.getInstalledAppsJson();
+      if (!raw) return;
+      const list = JSON.parse(raw) as Array<{
+        pkg: string;
+        name: string;
+        system?: boolean;
+      }>;
+      if (!Array.isArray(list) || list.length === 0) return;
+
+      setTargetApps((prev) => {
+        const selectedMap = new Map(prev.map((p) => [p.packageName, p.selected]));
+        const merged: TargetAppEntry[] = list.map((item) => ({
+          packageName: item.pkg,
+          label: item.name || item.pkg,
+          selected: selectedMap.get(item.pkg) ?? false,
+          isSystem: Boolean(item.system),
+        }));
+        for (const old of prev) {
+          if (!merged.some((m) => m.packageName === old.packageName)) {
+            merged.push(old);
+          }
+        }
+        return merged;
+      });
+    } catch {
+      // Ignore malformed app JSON
+    }
+  }, []);
+
+  useEffect(() => {
+    reloadPhoneApps();
+  }, [reloadPhoneApps]);
+
+  // Sync coordinates & target apps directly to Android APK RootMockLocationService when running inside WebView
   useEffect(() => {
     const bridge = (
       window as unknown as {
@@ -149,12 +239,21 @@ const KaziWorkspace: React.FC = () => {
             bearing: number,
             jitter: boolean,
             active: boolean,
-            locked?: boolean
+            locked?: boolean,
+            targetAppsCsv?: string
           ) => void;
           getRootStatusJson?: () => string;
         };
       }
     ).KaziNative;
+
+    const targetAppsCsv =
+      targetMode === 'all'
+        ? ''
+        : targetApps
+            .filter((a) => a.selected)
+            .map((a) => a.packageName)
+            .join(',');
 
     if (bridge?.updateSpoofLocation) {
       bridge.updateSpoofLocation(
@@ -166,7 +265,8 @@ const KaziWorkspace: React.FC = () => {
         telemetry.bearing,
         telemetry.jitterEnabled,
         telemetry.isSpoofing,
-        telemetry.isLocked
+        telemetry.isLocked,
+        targetAppsCsv
       );
     }
 
@@ -179,7 +279,7 @@ const KaziWorkspace: React.FC = () => {
         // Ignore bridge check errors
       }
     }
-  }, [telemetry]);
+  }, [telemetry, targetMode, targetApps]);
 
   // Subtle natural GPS jitter when stationary and spoofing is active (suppressed when hard-locked)
   const [jitterOffset, setJitterOffset] = useState<LatLngLiteral>({ lat: 0, lng: 0 });
@@ -437,6 +537,28 @@ const KaziWorkspace: React.FC = () => {
         }
         onToggleLock={handleToggleLock}
         rootStatus={rootStatus}
+        targetMode={targetMode}
+        onChangeTargetMode={setTargetMode}
+        targetApps={targetApps}
+        onToggleTargetApp={(pkg) =>
+          setTargetApps((prev) =>
+            prev.map((a) => (a.packageName === pkg ? { ...a, selected: !a.selected } : a))
+          )
+        }
+        onAddCustomTargetApp={(pkg) => {
+          const clean = pkg.trim();
+          if (!clean) return;
+          setTargetApps((prev) => {
+            if (prev.some((a) => a.packageName === clean)) {
+              return prev.map((a) =>
+                a.packageName === clean ? { ...a, selected: true } : a
+              );
+            }
+            return [{ packageName: clean, label: clean, selected: true }, ...prev];
+          });
+          setTargetMode('selected');
+        }}
+        onReloadPhoneApps={reloadPhoneApps}
         onJumpToCoords={handleJumpToCoords}
         onUpdateTelemetry={(patch) => setTelemetry((prev) => ({ ...prev, ...patch }))}
         savedSpots={savedSpots}

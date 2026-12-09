@@ -30,6 +30,15 @@ export interface RouteSummary {
   path: LatLngLiteral[];
 }
 
+export type TargetAppMode = 'all' | 'selected';
+
+export interface TargetAppEntry {
+  packageName: string;
+  label: string;
+  selected: boolean;
+  isSystem?: boolean;
+}
+
 export interface SpoofTelemetry {
   position: LatLngLiteral;
   bearing: number;

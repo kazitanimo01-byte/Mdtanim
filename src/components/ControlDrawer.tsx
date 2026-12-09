@@ -36,6 +36,8 @@ import type {
   RouteSummary,
   SavedSpot,
   SpoofTelemetry,
+  TargetAppEntry,
+  TargetAppMode,
 } from '../types/location';
 import { buildAndroidApkProjectZip } from '../utils/apkProjectGenerator';
 import { generateGpxXml } from '../utils/geo';
@@ -54,6 +56,12 @@ interface ControlDrawerProps {
   onToggleSpoofing: () => void;
   onToggleLock: () => void;
   rootStatus: 'unknown' | 'granted' | 'missing';
+  targetMode: TargetAppMode;
+  onChangeTargetMode: (mode: TargetAppMode) => void;
+  targetApps: TargetAppEntry[];
+  onToggleTargetApp: (packageName: string) => void;
+  onAddCustomTargetApp: (packageName: string) => void;
+  onReloadPhoneApps: () => void;
   onJumpToCoords: (coords: LatLngLiteral, lockAfter?: boolean) => void;
   onUpdateTelemetry: (patch: Partial<SpoofTelemetry>) => void;
   savedSpots: SavedSpot[];
@@ -100,6 +108,12 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onToggleSpoofing,
   onToggleLock,
   rootStatus,
+  targetMode,
+  onChangeTargetMode,
+  targetApps,
+  onToggleTargetApp,
+  onAddCustomTargetApp,
+  onReloadPhoneApps,
   onJumpToCoords,
   onUpdateTelemetry,
   savedSpots,
@@ -138,6 +152,15 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   const [showSaveForm, setShowSaveForm] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [rootMethod, setRootMethod] = useState<RootMethod>('magisk_privapp');
+  const [appSearch, setAppSearch] = useState('');
+  const [customPkgInput, setCustomPkgInput] = useState('');
+
+  const selectedTargetCount = targetApps.filter((a) => a.selected).length;
+  const filteredTargetApps = targetApps.filter((a) => {
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return true;
+    return a.label.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q);
+  });
 
   const copyText = async (text: string, key: string) => {
     try {
@@ -467,6 +490,118 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   className="mt-1 h-4 w-4 shrink-0 accent-[#1A73E8]"
                 />
               </label>
+            </div>
+
+            {/* Target Apps Setting */}
+            <div className="space-y-3 border-t border-slate-100 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-semibold text-slate-800">{t.targetAppsTitle}</h2>
+                  <p className="text-[11px] leading-snug text-slate-500">{t.targetAppsDesc}</p>
+                </div>
+                <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
+                  {targetMode === 'all'
+                    ? t.targetAllActive
+                    : t.targetSelectedCount.replace('{count}', String(selectedTargetCount))}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => onChangeTargetMode('all')}
+                  className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
+                    targetMode === 'all'
+                      ? 'bg-white text-[#1A73E8] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t.targetModeAll}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTargetMode('selected')}
+                  className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
+                    targetMode === 'selected'
+                      ? 'bg-white text-[#1A73E8] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t.targetModeSelected}
+                </button>
+              </div>
+
+              {targetMode === 'selected' && (
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={appSearch}
+                      onChange={(e) => setAppSearch(e.target.value)}
+                      placeholder={t.targetSearchPlaceholder}
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-[#1A73E8] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={onReloadPhoneApps}
+                      title={t.targetRefreshApps}
+                      className="flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {selectedTargetCount === 0 && (
+                    <p className="text-[11px] font-medium text-amber-700">
+                      {t.targetNoSelected}
+                    </p>
+                  )}
+
+                  <ul className="max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                    {filteredTargetApps.map((app) => (
+                      <li key={app.packageName}>
+                        <label className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-slate-50">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-slate-800">
+                              {app.label}
+                            </div>
+                            <div className="truncate font-mono-tabular text-[10px] text-slate-400">
+                              {app.packageName}
+                            </div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={app.selected}
+                            onChange={() => onToggleTargetApp(app.packageName)}
+                            className="h-4 w-4 shrink-0 accent-[#1A73E8]"
+                          />
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={customPkgInput}
+                      onChange={(e) => setCustomPkgInput(e.target.value)}
+                      placeholder={t.targetCustomPlaceholder}
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 font-mono-tabular text-[11px] text-slate-900 placeholder:font-sans focus:border-[#1A73E8] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!customPkgInput.trim()) return;
+                        onAddCustomTargetApp(customPkgInput);
+                        setCustomPkgInput('');
+                      }}
+                      className="h-8 shrink-0 rounded-lg bg-[#1A73E8] px-3 text-[11px] font-semibold text-white hover:bg-[#1557B0]"
+                    >
+                      {t.targetAddBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </>
         )}

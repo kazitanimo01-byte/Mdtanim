@@ -29,11 +29,13 @@ object RootHelper {
         }
     }
 
-    fun publishGlobalFix(payload: String) {
+    fun publishGlobalFix(payload: String, targetAppsCsv: String = "") {
         try {
             val process = Runtime.getRuntime().exec("su")
             val os = DataOutputStream(process.outputStream)
+            val safeTargets = targetAppsCsv.replace("\"", "").replace(";", "").trim()
             os.writeBytes("settings put global kazi_gps_fix \"$payload\"\n")
+            os.writeBytes("settings put global kazi_target_apps \"$safeTargets\"\n")
             os.writeBytes("exit\n")
             os.flush()
             process.waitFor()

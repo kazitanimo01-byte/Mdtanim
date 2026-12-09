@@ -3,7 +3,10 @@ package com.kazi.gps
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import org.json.JSONArray
+import org.json.JSONObject
 import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -77,6 +80,36 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getInstalledAppsJson(): String {
+            return try {
+                val pm = packageManager
+                val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                val items = apps.filter { it.packageName != packageName }
+                    .map { info ->
+                        val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                        val label = pm.getApplicationLabel(info).toString()
+                        Triple(label, info.packageName, isSystem)
+                    }
+                    .filter { (_, pkg, isSystem) ->
+                        !isSystem || pkg.contains("maps") || pkg.contains("location")
+                    }
+                    .sortedWith(compareBy<Triple<String, String, Boolean>> { it.third }.thenBy { it.first.lowercase() })
+
+                val arr = JSONArray()
+                for ((name, pkg, isSystem) in items) {
+                    arr.put(JSONObject().apply {
+                        put("name", name)
+                        put("pkg", pkg)
+                        put("system", isSystem)
+                    })
+                }
+                arr.toString()
+            } catch (_: Exception) {
+                "[]"
+            }
+        }
+
+        @JavascriptInterface
         fun getRealLocationJson(): String {
             return try {
                 val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
@@ -117,7 +150,8 @@ class MainActivity : AppCompatActivity() {
             bearing: Float,
             jitter: Boolean,
             active: Boolean,
-            locked: Boolean
+            locked: Boolean,
+            targetAppsCsv: String? = ""
         ) {
             val intent = Intent(this@MainActivity, RootMockLocationService::class.java).apply {
                 putExtra("lat", lat)
@@ -129,6 +163,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("jitter", jitter)
                 putExtra("active", active)
                 putExtra("locked", locked)
+                putExtra("targetApps", targetAppsCsv ?: "")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)

@@ -30,7 +30,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
     @Volatile
     private var lastFetchMs: Long = 0L
 
-    private fun getActiveFix(): FixData? {
+    private fun getActiveFix(currentPkg: String): FixData? {
         val now = SystemClock.elapsedRealtime()
         if (now - lastFetchMs < 350L) {
             return cachedFix?.takeIf { it.active }
@@ -38,6 +38,14 @@ class KaziXposedModule : IXposedHookLoadPackage {
         lastFetchMs = now
         try {
             val app = AndroidAppHelper.currentApplication() ?: return cachedFix?.takeIf { it.active }
+            val targetRaw = Settings.Global.getString(app.contentResolver, "kazi_target_apps")?.trim() ?: ""
+            if (targetRaw.isNotEmpty() && targetRaw != "*") {
+                val allowed = targetRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                if (!allowed.contains(currentPkg)) {
+                    cachedFix = null
+                    return null
+                }
+            }
             val raw = Settings.Global.getString(app.contentResolver, "kazi_gps_fix") ?: return null
             val parts = raw.split(",")
             if (parts.size < 8) return null
@@ -61,6 +69,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName == "com.kazi.gps") return
+        val pkg = lpparam.packageName
 
         // 1. Hide Mock Location & Developer Options flags
         try {
@@ -129,7 +138,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 "getLatitude",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         val drift = if (fix.jitter && !fix.locked) (Random.nextDouble() - 0.5) * 0.000014 else 0.0
                         param.result = fix.lat + drift
                     }
@@ -141,7 +150,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 "getLongitude",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         val drift = if (fix.jitter && !fix.locked) (Random.nextDouble() - 0.5) * 0.000014 else 0.0
                         param.result = fix.lng + drift
                     }
@@ -153,7 +162,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 "getAltitude",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         param.result = fix.altitude
                     }
                 }
@@ -164,7 +173,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 "getAccuracy",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         param.result = fix.accuracy
                     }
                 }
@@ -175,7 +184,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 "getBearing",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         param.result = fix.bearing
                     }
                 }
@@ -186,7 +195,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 "getSpeed",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         param.result = if (fix.locked) 0.0f else fix.speed
                     }
                 }
@@ -202,7 +211,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 String::class.java,
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         val loc = param.result as? android.location.Location ?: return
                         loc.latitude = fix.lat
                         loc.longitude = fix.lng
@@ -221,7 +230,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 "getLastLocation",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
+                        val fix = getActiveFix(pkg) ?: return
                         val loc = param.result as? android.location.Location ?: return
                         loc.latitude = fix.lat
                         loc.longitude = fix.lng

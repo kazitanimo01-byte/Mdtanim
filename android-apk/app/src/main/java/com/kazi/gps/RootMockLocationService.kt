@@ -30,6 +30,7 @@ class RootMockLocationService : Service() {
     @Volatile private var jitterEnabled = true
     @Volatile private var spoofActive = true
     @Volatile private var spoofLocked = false
+    @Volatile private var targetAppsCsv = ""
     @Volatile private var providersReady = false
 
     private val targetProviders = listOf(
@@ -62,6 +63,7 @@ class RootMockLocationService : Service() {
             jitterEnabled = it.getBooleanExtra("jitter", jitterEnabled)
             spoofActive = it.getBooleanExtra("active", spoofActive)
             spoofLocked = it.getBooleanExtra("locked", spoofLocked)
+            targetAppsCsv = it.getStringExtra("targetApps") ?: targetAppsCsv
         }
 
         if (prevLocked != spoofLocked) {
@@ -104,7 +106,7 @@ class RootMockLocationService : Service() {
             spoofActive.toString(),
             spoofLocked.toString()
         )
-        RootHelper.publishGlobalFix(payload)
+        RootHelper.publishGlobalFix(payload, targetAppsCsv)
     }
 
     private fun createForegroundNotification(text: String) {
