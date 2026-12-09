@@ -13,6 +13,7 @@ import {
   Footprints,
   Gamepad2,
   Globe,
+  Lock,
   MapPin,
   Navigation,
   Pause,
@@ -22,6 +23,7 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import { RIDER_MODE_SPEEDS } from '../i18n/translations';
 import type {
@@ -50,7 +52,9 @@ interface ControlDrawerProps {
   onChangeTab: (tab: DrawerTab) => void;
   telemetry: SpoofTelemetry;
   onToggleSpoofing: () => void;
-  onJumpToCoords: (coords: LatLngLiteral, label?: string) => void;
+  onToggleLock: () => void;
+  rootStatus: 'unknown' | 'granted' | 'missing';
+  onJumpToCoords: (coords: LatLngLiteral, lockAfter?: boolean) => void;
   onUpdateTelemetry: (patch: Partial<SpoofTelemetry>) => void;
   savedSpots: SavedSpot[];
   onSaveCurrentSpot: (name: string) => void;
@@ -94,6 +98,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onChangeTab,
   telemetry,
   onToggleSpoofing,
+  onToggleLock,
+  rootStatus,
   onJumpToCoords,
   onUpdateTelemetry,
   savedSpots,
@@ -155,15 +161,14 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleApplyManual = (e: React.FormEvent) => {
-    e.preventDefault();
+  const parseManualCoords = (): LatLngLiteral | null => {
     const parts = manualInput
       .split(/[,\s]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (parts.length !== 2) {
       setManualError(t.invalidCoords);
-      return;
+      return null;
     }
     const lat = Number(parts[0]);
     const lng = Number(parts[1]);
@@ -176,10 +181,17 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
       lng > 180
     ) {
       setManualError(t.invalidCoords);
-      return;
+      return null;
     }
     setManualError('');
-    onJumpToCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+    return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+  };
+
+  const handleApplyManual = (e: React.FormEvent, lockAfter = false) => {
+    e.preventDefault();
+    const coords = parseManualCoords();
+    if (!coords) return;
+    onJumpToCoords(coords, lockAfter);
     setManualInput('');
   };
 
@@ -293,18 +305,35 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 <span>{telemetry.speedKmh} km/h</span>
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={onToggleSpoofing}
-                  className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold text-white transition-colors whitespace-nowrap ${
+                  className={`flex h-10 min-w-[140px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-colors whitespace-nowrap ${
                     telemetry.isSpoofing
                       ? 'bg-slate-800 hover:bg-slate-900'
                       : 'bg-[#1A73E8] hover:bg-[#1557B0]'
                   }`}
                 >
-                  <Power className="h-4 w-4" />
+                  <Power className="h-4 w-4 shrink-0" />
                   <span>{telemetry.isSpoofing ? t.stopSpoofing : t.startSpoofing}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleLock}
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    telemetry.isLocked
+                      ? 'bg-amber-500 text-white hover:bg-amber-600'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {telemetry.isLocked ? (
+                    <Lock className="h-4 w-4" />
+                  ) : (
+                    <Unlock className="h-4 w-4 text-slate-600" />
+                  )}
+                  <span>{telemetry.isLocked ? t.unlockLocation : t.lockLocation}</span>
                 </button>
 
                 <button
@@ -317,6 +346,13 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   <span>{t.save}</span>
                 </button>
               </div>
+
+              {telemetry.isLocked && (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>{t.lockedNotice}</span>
+                </div>
+              )}
 
               {showSaveForm && (
                 <form onSubmit={handleSaveSpot} className="flex items-center gap-2 pt-2">
@@ -340,7 +376,10 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
             <p className="text-xs leading-relaxed text-slate-500">{t.tapMapHint}</p>
 
             {/* Manual Coordinate Entry */}
-            <form onSubmit={handleApplyManual} className="space-y-2 border-t border-slate-100 pt-4">
+            <form
+              onSubmit={(e) => handleApplyManual(e, false)}
+              className="space-y-2 border-t border-slate-100 pt-4"
+            >
               <label className="block text-xs font-semibold text-slate-700">
                 {t.manualCoordsLabel}
               </label>
@@ -352,11 +391,21 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   placeholder={t.manualCoordsPlaceholder}
                   className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 font-mono-tabular text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1A73E8] focus:outline-none"
                 />
+              </div>
+              <div className="flex items-center gap-2">
                 <button
                   type="submit"
-                  className="h-10 shrink-0 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                  className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                 >
                   {t.applyCoords}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleApplyManual(e, true)}
+                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-white hover:bg-amber-600 whitespace-nowrap"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>{t.setAndLock}</span>
                 </button>
               </div>
               {manualError && <p className="text-xs text-red-600">{manualError}</p>}
@@ -653,7 +702,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                     <div className="flex items-center gap-2 text-xs">
                       <button
                         type="button"
-                        onClick={() => onJumpToCoords({ lat: spot.lat, lng: spot.lng }, spot.name)}
+                        onClick={() => onJumpToCoords({ lat: spot.lat, lng: spot.lng })}
                         className="rounded-md bg-blue-50 px-2.5 py-1 font-semibold text-[#1A73E8] hover:bg-blue-100 whitespace-nowrap"
                       >
                         {t.teleportHere}
@@ -688,6 +737,21 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
 
         {activeTab === 'root' && (
           <div className="space-y-4">
+            {rootStatus !== 'unknown' && (
+              <div
+                className={`flex items-center gap-2 rounded-xl border p-3 text-xs font-semibold ${
+                  rootStatus === 'granted'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span>
+                  {rootStatus === 'granted' ? t.rootGrantedStatus : t.rootMissingStatus}
+                </span>
+              </div>
+            )}
+
             {/* Android APK & Direct Install Card */}
             <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
@@ -882,6 +946,23 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
             </button>
 
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={onToggleLock}
+                aria-label={telemetry.isLocked ? t.unlockLocation : t.lockLocation}
+                title={telemetry.isLocked ? t.unlockLocation : t.lockLocation}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                  telemetry.isLocked
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {telemetry.isLocked ? (
+                  <Lock className="h-4 w-4" />
+                ) : (
+                  <Unlock className="h-4 w-4" />
+                )}
+              </button>
               <PWAInstallButton
                 lang={lang}
                 compact

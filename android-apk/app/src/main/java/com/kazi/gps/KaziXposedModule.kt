@@ -21,7 +21,8 @@ class KaziXposedModule : IXposedHookLoadPackage {
         val speed: Float,
         val bearing: Float,
         val jitter: Boolean,
-        val active: Boolean
+        val active: Boolean,
+        val locked: Boolean
     )
 
     @Volatile
@@ -48,7 +49,8 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 speed = parts[4].toFloat(),
                 bearing = parts[5].toFloat(),
                 jitter = parts[6].toBoolean(),
-                active = parts[7].toBoolean()
+                active = parts[7].toBoolean(),
+                locked = if (parts.size >= 9) parts[8].toBoolean() else false
             )
             cachedFix = parsed
             return parsed.takeIf { it.active }
@@ -128,7 +130,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val fix = getActiveFix() ?: return
-                        val drift = if (fix.jitter) (Random.nextDouble() - 0.5) * 0.000014 else 0.0
+                        val drift = if (fix.jitter && !fix.locked) (Random.nextDouble() - 0.5) * 0.000014 else 0.0
                         param.result = fix.lat + drift
                     }
                 }
@@ -140,8 +142,19 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val fix = getActiveFix() ?: return
-                        val drift = if (fix.jitter) (Random.nextDouble() - 0.5) * 0.000014 else 0.0
+                        val drift = if (fix.jitter && !fix.locked) (Random.nextDouble() - 0.5) * 0.000014 else 0.0
                         param.result = fix.lng + drift
+                    }
+                }
+            )
+            XposedHelpers.findAndHookMethod(
+                "android.location.Location",
+                lpparam.classLoader,
+                "getAltitude",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val fix = getActiveFix() ?: return
+                        param.result = fix.altitude
                     }
                 }
             )
@@ -174,7 +187,47 @@ class KaziXposedModule : IXposedHookLoadPackage {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val fix = getActiveFix() ?: return
-                        param.result = fix.speed
+                        param.result = if (fix.locked) 0.0f else fix.speed
+                    }
+                }
+            )
+        } catch (_: Throwable) {}
+
+        // 3. Patch Google Play Services LocationResult & LocationManager.getLastKnownLocation
+        try {
+            XposedHelpers.findAndHookMethod(
+                "android.location.LocationManager",
+                lpparam.classLoader,
+                "getLastKnownLocation",
+                String::class.java,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val fix = getActiveFix() ?: return
+                        val loc = param.result as? android.location.Location ?: return
+                        loc.latitude = fix.lat
+                        loc.longitude = fix.lng
+                        loc.altitude = fix.altitude
+                        loc.accuracy = fix.accuracy
+                        param.result = loc
+                    }
+                }
+            )
+        } catch (_: Throwable) {}
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                "com.google.android.gms.location.LocationResult",
+                lpparam.classLoader,
+                "getLastLocation",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val fix = getActiveFix() ?: return
+                        val loc = param.result as? android.location.Location ?: return
+                        loc.latitude = fix.lat
+                        loc.longitude = fix.lng
+                        loc.altitude = fix.altitude
+                        loc.accuracy = fix.accuracy
+                        param.result = loc
                     }
                 }
             )

@@ -72,6 +72,11 @@ class MainActivity : AppCompatActivity() {
 
     inner class KaziNativeBridge {
         @JavascriptInterface
+        fun getRootStatusJson(): String {
+            return if (RootHelper.hasRoot) "granted" else "denied"
+        }
+
+        @JavascriptInterface
         fun getRealLocationJson(): String {
             return try {
                 val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
@@ -92,7 +97,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 for (p in providers) {
                     val loc = lm.getLastKnownLocation(p)
-                    if (loc != null) {
+                    if (loc != null && !loc.isFromMockProvider) {
                         return "${loc.latitude},${loc.longitude}"
                     }
                 }
@@ -111,7 +116,8 @@ class MainActivity : AppCompatActivity() {
             speedMs: Float,
             bearing: Float,
             jitter: Boolean,
-            active: Boolean
+            active: Boolean,
+            locked: Boolean
         ) {
             val intent = Intent(this@MainActivity, RootMockLocationService::class.java).apply {
                 putExtra("lat", lat)
@@ -122,6 +128,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("bearing", bearing)
                 putExtra("jitter", jitter)
                 putExtra("active", active)
+                putExtra("locked", locked)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)

@@ -9,7 +9,7 @@ export const RIDER_MODE_SPEEDS: Record<RiderMode, number> = {
 
 export const translations: Record<Language, Record<string, string>> = {
   bn: {
-    appName: 'RootGPS',
+    appName: 'kazi',
     searchPlaceholder: 'Google Maps-এ ডেলিভারি এলাকা খুঁজুন...',
     searching: 'খোঁজা হচ্ছে...',
     searchError: 'লোকেশন খোঁজা যায়নি। আবার চেষ্টা করুন।',
@@ -22,6 +22,12 @@ export const translations: Record<Language, Record<string, string>> = {
     spoofPaused: 'ফেক লোকেশন বন্ধ আছে',
     startSpoofing: 'ফেক লোকেশন চালু করুন',
     stopSpoofing: 'ফেক লোকেশন বন্ধ করুন',
+    lockLocation: 'লোকেশন লক করুন',
+    unlockLocation: 'আনলক করুন',
+    locationLocked: 'লোকেশন লক আছে',
+    locationUnlocked: 'আনলক করা আছে',
+    setAndLock: 'সেট ও লক করুন',
+    lockedNotice: 'লোকেশন লক করা আছে — পরিবর্তন করতে আনলক করুন।',
     currentCoords: 'বর্তমান পিন স্থানাঙ্ক',
     copyCoords: 'কপি',
     copied: 'কপি হয়েছে',
@@ -103,6 +109,8 @@ export const translations: Record<Language, Record<string, string>> = {
     downloadApkDirect: 'সরাসরি kazi.apk ডাউনলোড (3.1 MB)',
     downloadApkZip: 'Android সোর্স প্রজেক্ট (.zip)',
     locationError: 'লোকেশন পাওয়া যায়নি—ফোনের GPS ও ব্রাউজার/অ্যাপ লোকেশন পারমিশন চালু করুন।',
+    rootGrantedStatus: 'Root (su) অ্যাক্সেস সক্রিয় আছে',
+    rootMissingStatus: 'ফোন সিস্টেমে লোকেশন বদলাতে Magisk/Root পারমিশন দিন বা APK ব্যবহার করুন',
   },
   en: {
     appName: 'kazi',
@@ -118,6 +126,12 @@ export const translations: Record<Language, Record<string, string>> = {
     spoofPaused: 'Spoofed GPS Paused',
     startSpoofing: 'Activate Fake Location',
     stopSpoofing: 'Pause Fake Location',
+    lockLocation: 'Lock Location',
+    unlockLocation: 'Unlock',
+    locationLocked: 'Location Locked',
+    locationUnlocked: 'Unlocked',
+    setAndLock: 'Set & Lock',
+    lockedNotice: 'Location is locked — unlock first to move the pin.',
     currentCoords: 'Active Pin Coordinates',
     copyCoords: 'Copy',
     copied: 'Copied',
@@ -199,5 +213,7 @@ export const translations: Record<Language, Record<string, string>> = {
     downloadApkDirect: 'Download kazi.apk (3.1 MB)',
     downloadApkZip: 'Android Source Project (.zip)',
     locationError: 'Location unavailable—enable GPS and grant Location permission.',
+    rootGrantedStatus: 'Root (su) mock bridge active',
+    rootMissingStatus: 'Grant Root (su) in Magisk / use kazi APK to change system GPS',
   },
 };

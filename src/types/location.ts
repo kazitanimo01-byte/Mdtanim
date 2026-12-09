@@ -38,4 +38,5 @@ export interface SpoofTelemetry {
   altitudeMeters: number;
   jitterEnabled: boolean;
   isSpoofing: boolean;
+  isLocked: boolean;
 }

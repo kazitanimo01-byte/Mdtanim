@@ -10,6 +10,8 @@ import {
   Gamepad2,
   Power,
   Globe,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
 import type { DrawerTab, Language, LatLngLiteral } from '../types/location';
@@ -24,6 +26,8 @@ interface SearchBarProps {
   onSelectCoordinates: (coords: LatLngLiteral, label?: string) => void;
   isSpoofing: boolean;
   onToggleSpoofing: () => void;
+  isLocked: boolean;
+  onToggleLock: () => void;
   joystickOpen: boolean;
   onToggleJoystick: () => void;
   onToggleLang: () => void;
@@ -38,6 +42,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   onSelectCoordinates,
   isSpoofing,
   onToggleSpoofing,
+  isLocked,
+  onToggleLock,
   joystickOpen,
   onToggleJoystick,
   onToggleLang,
@@ -98,6 +104,39 @@ export const SearchBar: React.FC<SearchBarProps> = ({
     [placesLib, map, onSelectCoordinates, resetSession]
   );
 
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const parts = query
+      .split(/[,\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 2) {
+      const lat = Number(parts[0]);
+      const lng = Number(parts[1]);
+      if (
+        !Number.isNaN(lat) &&
+        !Number.isNaN(lng) &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180
+      ) {
+        const coords = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+        onSelectCoordinates(coords);
+        if (map) {
+          map.panTo(coords);
+          map.setZoom(16);
+        }
+        setFocused(false);
+        return;
+      }
+    }
+    if (suggestions.length > 0 && suggestions[0].placePrediction) {
+      void handleSelectPrediction(suggestions[0]);
+    }
+  };
+
   const showDropdown = focused && (suggestions.length > 0 || isLoading || Boolean(error));
 
   return (
@@ -129,6 +168,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             type="text"
             value={query}
             onFocus={() => setFocused(true)}
+            onKeyDown={handleInputKeyDown}
             onChange={(e) => {
               setQuery(e.target.value);
               setFocused(true);
@@ -224,6 +264,19 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         >
           <Power className="h-3.5 w-3.5" />
           <span>{isSpoofing ? t.spoofActive : t.spoofPaused}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleLock}
+          className={`flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-xs font-semibold shadow-[0_1px_4px_rgba(0,0,0,0.2)] transition-colors whitespace-nowrap ${
+            isLocked
+              ? 'bg-amber-500 text-white hover:bg-amber-600'
+              : 'bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+          <span>{isLocked ? t.locationLocked : t.lockLocation}</span>
         </button>
 
         <button

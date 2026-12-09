@@ -29,7 +29,14 @@ class RootMockLocationService : Service() {
     @Volatile private var targetBearing = 0.0f
     @Volatile private var jitterEnabled = true
     @Volatile private var spoofActive = true
+    @Volatile private var spoofLocked = false
     @Volatile private var providersReady = false
+
+    private val targetProviders = listOf(
+        LocationManager.GPS_PROVIDER,
+        LocationManager.NETWORK_PROVIDER,
+        "fused"
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -40,10 +47,11 @@ class RootMockLocationService : Service() {
             registerProviders()
             publishFixToGlobal()
         }
-        startFixTimer()
+        startFixTimer(1000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prevLocked = spoofLocked
         intent?.let {
             targetLat = it.getDoubleExtra("lat", targetLat)
             targetLng = it.getDoubleExtra("lng", targetLng)
@@ -53,18 +61,30 @@ class RootMockLocationService : Service() {
             targetBearing = it.getFloatExtra("bearing", targetBearing)
             jitterEnabled = it.getBooleanExtra("jitter", jitterEnabled)
             spoofActive = it.getBooleanExtra("active", spoofActive)
+            spoofLocked = it.getBooleanExtra("locked", spoofLocked)
         }
+
+        if (prevLocked != spoofLocked) {
+            startFixTimer(if (spoofLocked) 500L else 1000L)
+        }
+
         rootExecutor.execute {
-            if (!providersReady) {
-                RootHelper.grantPrivilegedPermissionsSync(packageName)
-                registerProviders()
+            if (spoofActive) {
+                if (!providersReady) {
+                    RootHelper.grantPrivilegedPermissionsSync(packageName)
+                    registerProviders()
+                }
+                injectNow()
+            } else {
+                unregisterProviders()
             }
             publishFixToGlobal()
         }
-        val statusText = if (spoofActive) {
-            String.format(Locale.US, "Active: %.5f, %.5f", targetLat, targetLng)
-        } else {
-            "Paused"
+
+        val statusText = when {
+            !spoofActive -> "Paused"
+            spoofLocked -> String.format(Locale.US, "Locked: %.5f, %.5f", targetLat, targetLng)
+            else -> String.format(Locale.US, "Active: %.5f, %.5f", targetLat, targetLng)
         }
         updateNotification(statusText)
         return START_STICKY
@@ -73,7 +93,7 @@ class RootMockLocationService : Service() {
     private fun publishFixToGlobal() {
         val payload = String.format(
             Locale.US,
-            "%.6f,%.6f,%.1f,%.1f,%.2f,%.1f,%s,%s",
+            "%.6f,%.6f,%.1f,%.1f,%.2f,%.1f,%s,%s,%s",
             targetLat,
             targetLng,
             targetAccuracy,
@@ -81,7 +101,8 @@ class RootMockLocationService : Service() {
             targetSpeed,
             targetBearing,
             jitterEnabled.toString(),
-            spoofActive.toString()
+            spoofActive.toString(),
+            spoofLocked.toString()
         )
         RootHelper.publishGlobalFix(payload)
     }
@@ -112,9 +133,8 @@ class RootMockLocationService : Service() {
     }
 
     private fun registerProviders() {
-        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         var anyOk = false
-        for (provider in providers) {
+        for (provider in targetProviders) {
             try {
                 try {
                     locationManager.removeTestProvider(provider)
@@ -131,15 +151,28 @@ class RootMockLocationService : Service() {
         providersReady = anyOk
     }
 
+    private fun unregisterProviders() {
+        for (provider in targetProviders) {
+            try {
+                locationManager.setTestProviderEnabled(provider, false)
+            } catch (_: Exception) {}
+            try {
+                locationManager.removeTestProvider(provider)
+            } catch (_: Exception) {}
+        }
+        providersReady = false
+    }
+
     private fun buildMockLocation(provider: String): Location {
-        val jLat = if (jitterEnabled) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
-        val jLng = if (jitterEnabled) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
+        val useJitter = jitterEnabled && !spoofLocked
+        val jLat = if (useJitter) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
+        val jLng = if (useJitter) (Random.nextDouble() - 0.5) * 0.000018 else 0.0
         return Location(provider).apply {
             latitude = targetLat + jLat
             longitude = targetLng + jLng
             altitude = targetAltitude
             accuracy = targetAccuracy
-            speed = targetSpeed
+            speed = if (spoofLocked) 0.0f else targetSpeed
             bearing = targetBearing
             time = System.currentTimeMillis()
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
@@ -150,26 +183,31 @@ class RootMockLocationService : Service() {
         }
     }
 
-    private fun startFixTimer() {
+    private fun injectNow() {
+        if (!spoofActive || !providersReady) return
+        for (provider in targetProviders) {
+            try {
+                locationManager.setTestProviderLocation(provider, buildMockLocation(provider))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun startFixTimer(periodMs: Long) {
         timer?.cancel()
         timer = Timer(true)
         timer?.scheduleAtFixedRate(object : TimerTask() {
             override fun run() {
                 if (!spoofActive) return
                 if (!providersReady) return
-                for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                    try {
-                        locationManager.setTestProviderLocation(provider, buildMockLocation(provider))
-                    } catch (_: Exception) {
-                        providersReady = false
-                    }
-                }
+                injectNow()
             }
-        }, 500L, 1000L)
+        }, 250L, periodMs)
     }
 
     override fun onDestroy() {
         timer?.cancel()
+        unregisterProviders()
         rootExecutor.shutdownNow()
         super.onDestroy()
     }

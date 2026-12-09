@@ -24,6 +24,18 @@ import {
 
 const DEFAULT_CENTER: LatLngLiteral = { lat: 23.8103, lng: 90.4125 };
 const SAVED_SPOTS_KEY = 'kazi_saved_spots_v1';
+const TELEMETRY_KEY = 'kazi_telemetry_v1';
+
+const DEFAULT_TELEMETRY: SpoofTelemetry = {
+  position: DEFAULT_CENTER,
+  bearing: 0,
+  speedKmh: RIDER_MODE_SPEEDS.scooter,
+  accuracyMeters: 3.5,
+  altitudeMeters: 14,
+  jitterEnabled: true,
+  isSpoofing: true,
+  isLocked: false,
+};
 
 function loadSavedSpots(): SavedSpot[] {
   try {
@@ -33,6 +45,32 @@ function loadSavedSpots(): SavedSpot[] {
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
+  }
+}
+
+function loadTelemetry(): SpoofTelemetry {
+  try {
+    const raw = localStorage.getItem(TELEMETRY_KEY);
+    if (!raw) return DEFAULT_TELEMETRY;
+    const parsed = JSON.parse(raw) as Partial<SpoofTelemetry>;
+    if (
+      parsed.position &&
+      typeof parsed.position.lat === 'number' &&
+      typeof parsed.position.lng === 'number'
+    ) {
+      return {
+        ...DEFAULT_TELEMETRY,
+        ...parsed,
+        position: {
+          lat: parsed.position.lat,
+          lng: parsed.position.lng,
+        },
+        isLocked: Boolean(parsed.isLocked),
+      };
+    }
+    return DEFAULT_TELEMETRY;
+  } catch {
+    return DEFAULT_TELEMETRY;
   }
 }
 
@@ -49,15 +87,9 @@ const KaziWorkspace: React.FC = () => {
   const [mapLayer, setMapLayer] = useState<MapLayerType>('roadmap');
   const [joystickOpen, setJoystickOpen] = useState(false);
 
-  const [telemetry, setTelemetry] = useState<SpoofTelemetry>({
-    position: DEFAULT_CENTER,
-    bearing: 0,
-    speedKmh: RIDER_MODE_SPEEDS.scooter,
-    accuracyMeters: 3.5,
-    altitudeMeters: 14,
-    jitterEnabled: true,
-    isSpoofing: true,
-  });
+  const [telemetry, setTelemetry] = useState<SpoofTelemetry>(loadTelemetry);
+  const [lockWarning, setLockWarning] = useState<string | null>(null);
+  const [rootStatus, setRootStatus] = useState<'unknown' | 'granted' | 'missing'>('unknown');
 
   const [savedSpots, setSavedSpots] = useState<SavedSpot[]>(loadSavedSpots);
 
@@ -94,6 +126,15 @@ const KaziWorkspace: React.FC = () => {
     }
   }, [savedSpots]);
 
+  // Persist telemetry & lock state
+  useEffect(() => {
+    try {
+      localStorage.setItem(TELEMETRY_KEY, JSON.stringify(telemetry));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [telemetry]);
+
   // Sync coordinates directly to Android APK RootMockLocationService when running inside WebView
   useEffect(() => {
     const bridge = (
@@ -107,8 +148,10 @@ const KaziWorkspace: React.FC = () => {
             speedMs: number,
             bearing: number,
             jitter: boolean,
-            active: boolean
+            active: boolean,
+            locked?: boolean
           ) => void;
+          getRootStatusJson?: () => string;
         };
       }
     ).KaziNative;
@@ -122,15 +165,26 @@ const KaziWorkspace: React.FC = () => {
         telemetry.speedKmh / 3.6,
         telemetry.bearing,
         telemetry.jitterEnabled,
-        telemetry.isSpoofing
+        telemetry.isSpoofing,
+        telemetry.isLocked
       );
+    }
+
+    if (bridge?.getRootStatusJson) {
+      try {
+        const res = bridge.getRootStatusJson();
+        if (res === 'granted') setRootStatus('granted');
+        else if (res === 'denied') setRootStatus('missing');
+      } catch {
+        // Ignore bridge check errors
+      }
     }
   }, [telemetry]);
 
-  // Subtle natural GPS jitter when stationary and spoofing is active
+  // Subtle natural GPS jitter when stationary and spoofing is active (suppressed when hard-locked)
   const [jitterOffset, setJitterOffset] = useState<LatLngLiteral>({ lat: 0, lng: 0 });
   useEffect(() => {
-    if (!telemetry.isSpoofing || !telemetry.jitterEnabled || isSimulating) {
+    if (!telemetry.isSpoofing || !telemetry.jitterEnabled || telemetry.isLocked || isSimulating) {
       setJitterOffset({ lat: 0, lng: 0 });
       return;
     }
@@ -178,12 +232,34 @@ const KaziWorkspace: React.FC = () => {
     return () => window.clearInterval(interval);
   }, [isSimulating, routeSummary, loopRoute]);
 
+  const triggerLockedNotice = useCallback(() => {
+    setLockWarning(t.lockedNotice);
+    window.setTimeout(() => setLockWarning(null), 3500);
+  }, [t.lockedNotice]);
+
+  const handleToggleLock = useCallback(() => {
+    setLockWarning(null);
+    setTelemetry((prev) => {
+      const nextLocked = !prev.isLocked;
+      if (nextLocked) {
+        setIsSimulating(false);
+      }
+      return {
+        ...prev,
+        isLocked: nextLocked,
+        isSpoofing: nextLocked ? true : prev.isSpoofing,
+      };
+    });
+  }, []);
+
   const handleJumpToCoords = useCallback(
-    (coords: LatLngLiteral) => {
+    (coords: LatLngLiteral, lockAfter = false) => {
       setIsSimulating(false);
+      setLockWarning(null);
       setTelemetry((prev) => ({
         ...prev,
         isSpoofing: true,
+        isLocked: lockAfter ? true : prev.isLocked,
         bearing: computeBearingDegrees(prev.position, coords),
         position: coords,
       }));
@@ -209,6 +285,11 @@ const KaziWorkspace: React.FC = () => {
         return;
       }
 
+      if (telemetry.isLocked) {
+        triggerLockedNotice();
+        return;
+      }
+
       setIsSimulating(false);
       setTelemetry((prev) => ({
         ...prev,
@@ -217,11 +298,15 @@ const KaziWorkspace: React.FC = () => {
         position: coords,
       }));
     },
-    [pickTarget]
+    [pickTarget, telemetry.isLocked, triggerLockedNotice]
   );
 
   const handleJoystickMove = useCallback(
     (bearingDeg: number, distanceMeters: number) => {
+      if (telemetry.isLocked) {
+        triggerLockedNotice();
+        return;
+      }
       setIsSimulating(false);
       setTelemetry((prev) => {
         const nextPos = offsetCoordinate(prev.position, bearingDeg, distanceMeters);
@@ -236,7 +321,7 @@ const KaziWorkspace: React.FC = () => {
         };
       });
     },
-    [map]
+    [map, telemetry.isLocked, triggerLockedNotice]
   );
 
   const handleSaveCurrentSpot = useCallback(
@@ -298,10 +383,17 @@ const KaziWorkspace: React.FC = () => {
     <div className="relative h-full w-full overflow-hidden bg-[#e5e3df]">
       <MapCanvas
         t={t}
-        center={DEFAULT_CENTER}
+        center={telemetry.position}
         spoofPosition={displayPosition}
         bearing={telemetry.bearing}
         isSpoofing={telemetry.isSpoofing}
+        isLocked={telemetry.isLocked}
+        onToggleLock={handleToggleLock}
+        lockWarning={lockWarning}
+        onUnlockFromToast={() => {
+          setLockWarning(null);
+          setTelemetry((prev) => ({ ...prev, isLocked: false }));
+        }}
         mapLayer={mapLayer}
         onChangeLayer={setMapLayer}
         origin={origin}
@@ -325,6 +417,8 @@ const KaziWorkspace: React.FC = () => {
         onToggleSpoofing={() =>
           setTelemetry((prev) => ({ ...prev, isSpoofing: !prev.isSpoofing }))
         }
+        isLocked={telemetry.isLocked}
+        onToggleLock={handleToggleLock}
         joystickOpen={joystickOpen}
         onToggleJoystick={() => setJoystickOpen((v) => !v)}
         onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
@@ -341,6 +435,8 @@ const KaziWorkspace: React.FC = () => {
         onToggleSpoofing={() =>
           setTelemetry((prev) => ({ ...prev, isSpoofing: !prev.isSpoofing }))
         }
+        onToggleLock={handleToggleLock}
+        rootStatus={rootStatus}
         onJumpToCoords={handleJumpToCoords}
         onUpdateTelemetry={(patch) => setTelemetry((prev) => ({ ...prev, ...patch }))}
         savedSpots={savedSpots}
@@ -371,6 +467,10 @@ const KaziWorkspace: React.FC = () => {
         isSimulating={isSimulating}
         onToggleSimulate={() => {
           if (!routeSummary || routeSummary.path.length < 2) return;
+          if (telemetry.isLocked) {
+            triggerLockedNotice();
+            return;
+          }
           setIsSimulating((v) => !v);
         }}
         onResetSimulation={handleResetSimulation}

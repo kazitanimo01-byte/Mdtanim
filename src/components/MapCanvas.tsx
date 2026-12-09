@@ -6,7 +6,7 @@ import {
   Pin,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { Crosshair, Layers, Loader2, LocateFixed, Minus, Plus } from 'lucide-react';
+import { Crosshair, Layers, Loader2, LocateFixed, Lock, Minus, Plus, Unlock } from 'lucide-react';
 import type { LatLngLiteral, MapLayerType, MapPickTarget } from '../types/location';
 
 interface MapCanvasProps {
@@ -15,6 +15,10 @@ interface MapCanvasProps {
   spoofPosition: LatLngLiteral;
   bearing: number;
   isSpoofing: boolean;
+  isLocked: boolean;
+  onToggleLock: () => void;
+  lockWarning: string | null;
+  onUnlockFromToast: () => void;
   mapLayer: MapLayerType;
   onChangeLayer: (layer: MapLayerType) => void;
   origin: LatLngLiteral | null;
@@ -30,6 +34,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   spoofPosition,
   bearing,
   isSpoofing,
+  isLocked,
+  onToggleLock,
+  lockWarning,
+  onUnlockFromToast,
   mapLayer,
   onChangeLayer,
   origin,
@@ -71,7 +79,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       map.panTo(coords);
       map.setZoom(16);
     }
-    onMapClickCoordinates(coords);
+    if (!isLocked) {
+      onMapClickCoordinates(coords);
+    }
     setLocating(false);
     setLocateError(null);
   };
@@ -207,6 +217,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 isSpoofing ? 'bg-[#1A73E8]' : 'bg-slate-600'
               }`}
             />
+            {isLocked && (
+              <div
+                title={t.locationLocked}
+                className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-amber-500 text-white shadow-sm"
+              >
+                <Lock className="h-2.5 w-2.5" />
+              </div>
+            )}
           </div>
         </AdvancedMarker>
       </GoogleMap>
@@ -265,8 +283,35 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         </div>
       )}
 
-      {/* Bottom-Right: Google Maps-style Recenter, My Location, and Zoom Controls */}
+      {lockWarning && !locateError && (
+        <div className="fixed bottom-20 left-1/2 z-40 flex w-[92%] max-w-sm -translate-x-1/2 items-center justify-between gap-2 rounded-xl bg-slate-900/95 px-3.5 py-2.5 text-xs font-medium text-white shadow-lg">
+          <span>{lockWarning}</span>
+          <button
+            type="button"
+            onClick={onUnlockFromToast}
+            className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-600"
+          >
+            {t.unlockLocation}
+          </button>
+        </div>
+      )}
+
+      {/* Bottom-Right: Google Maps-style Lock, Recenter, My Location, and Zoom Controls */}
       <div className="fixed bottom-24 right-4 z-20 flex flex-col items-center gap-2.5 md:bottom-6">
+        <button
+          type="button"
+          onClick={onToggleLock}
+          title={isLocked ? t.unlockLocation : t.lockLocation}
+          aria-label={isLocked ? t.unlockLocation : t.lockLocation}
+          className={`flex h-10 w-10 items-center justify-center rounded-full shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors ${
+            isLocked
+              ? 'bg-amber-500 text-white hover:bg-amber-600'
+              : 'bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          {isLocked ? <Lock className="h-5 w-5" /> : <Unlock className="h-5 w-5" />}
+        </button>
+
         <button
           type="button"
           onClick={handleRecenterPin}
