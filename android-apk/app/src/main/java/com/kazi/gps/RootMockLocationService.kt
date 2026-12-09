@@ -71,7 +71,21 @@ class RootMockLocationService : Service() {
         }
 
         rootExecutor.execute {
-            if (spoofActive) {
+            RootHelper.saveXposedPrefs(
+                applicationContext,
+                targetLat,
+                targetLng,
+                targetAccuracy,
+                targetAltitude,
+                targetSpeed,
+                targetBearing,
+                jitterEnabled,
+                spoofActive,
+                spoofLocked,
+                targetAppsCsv
+            )
+            // When LSPosed is active, system_server & app hooks inject real non-mock locations cleanly
+            if (spoofActive && !RootHelper.isXposedActive()) {
                 if (!providersReady) {
                     RootHelper.grantPrivilegedPermissionsSync(packageName)
                     registerProviders()

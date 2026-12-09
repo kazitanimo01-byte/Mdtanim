@@ -123,6 +123,7 @@ const KaziWorkspace: React.FC = () => {
   const [telemetry, setTelemetry] = useState<SpoofTelemetry>(loadTelemetry);
   const [lockWarning, setLockWarning] = useState<string | null>(null);
   const [rootStatus, setRootStatus] = useState<'unknown' | 'granted' | 'missing'>('unknown');
+  const [xposedStatus, setXposedStatus] = useState<'unknown' | 'active' | 'inactive'>('unknown');
 
   const initialTargets = loadTargetConfig();
   const [targetMode, setTargetMode] = useState<TargetAppMode>(initialTargets.mode);
@@ -243,6 +244,7 @@ const KaziWorkspace: React.FC = () => {
             targetAppsCsv?: string
           ) => void;
           getRootStatusJson?: () => string;
+          getBridgeDiagnosticsJson?: () => string;
         };
       }
     ).KaziNative;
@@ -270,7 +272,18 @@ const KaziWorkspace: React.FC = () => {
       );
     }
 
-    if (bridge?.getRootStatusJson) {
+    if (bridge?.getBridgeDiagnosticsJson) {
+      try {
+        const diag = JSON.parse(bridge.getBridgeDiagnosticsJson()) as {
+          root?: boolean;
+          xposed?: boolean;
+        };
+        setRootStatus(diag.root ? 'granted' : 'missing');
+        setXposedStatus(diag.xposed ? 'active' : 'inactive');
+      } catch {
+        // Ignore bridge diagnostic errors
+      }
+    } else if (bridge?.getRootStatusJson) {
       try {
         const res = bridge.getRootStatusJson();
         if (res === 'granted') setRootStatus('granted');
@@ -537,6 +550,7 @@ const KaziWorkspace: React.FC = () => {
         }
         onToggleLock={handleToggleLock}
         rootStatus={rootStatus}
+        xposedStatus={xposedStatus}
         targetMode={targetMode}
         onChangeTargetMode={setTargetMode}
         targetApps={targetApps}

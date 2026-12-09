@@ -56,6 +56,7 @@ interface ControlDrawerProps {
   onToggleSpoofing: () => void;
   onToggleLock: () => void;
   rootStatus: 'unknown' | 'granted' | 'missing';
+  xposedStatus: 'unknown' | 'active' | 'inactive';
   targetMode: TargetAppMode;
   onChangeTargetMode: (mode: TargetAppMode) => void;
   targetApps: TargetAppEntry[];
@@ -108,6 +109,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onToggleSpoofing,
   onToggleLock,
   rootStatus,
+  xposedStatus,
   targetMode,
   onChangeTargetMode,
   targetApps,
@@ -374,6 +376,20 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
                   <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                   <span>{t.lockedNotice}</span>
+                </div>
+              )}
+
+              {xposedStatus === 'inactive' && (
+                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-medium text-red-900">
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                  <span>{t.xposedMissingStatus}</span>
+                </div>
+              )}
+
+              {xposedStatus === 'active' && (
+                <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>{t.xposedActiveStatus}</span>
                 </div>
               )}
 

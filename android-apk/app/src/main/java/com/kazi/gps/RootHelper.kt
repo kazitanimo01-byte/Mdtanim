@@ -1,11 +1,17 @@
 package com.kazi.gps
 
+import android.annotation.SuppressLint
+import android.content.Context
 import java.io.DataOutputStream
 
 object RootHelper {
     @Volatile
     var hasRoot: Boolean = false
         private set
+
+    // Hooked by KaziXposedModule inside com.kazi.gps to return true when LSPosed is active
+    @JvmStatic
+    fun isXposedActive(): Boolean = false
 
     fun grantPrivilegedPermissionsSync(packageName: String): Boolean {
         return try {
@@ -26,6 +32,43 @@ object RootHelper {
         } catch (_: Exception) {
             hasRoot = false
             false
+        }
+    }
+
+    @SuppressLint("WorldReadableFiles")
+    @Suppress("DEPRECATION")
+    fun saveXposedPrefs(
+        context: Context,
+        lat: Double,
+        lng: Double,
+        accuracy: Float,
+        altitude: Double,
+        speed: Float,
+        bearing: Float,
+        jitter: Boolean,
+        active: Boolean,
+        locked: Boolean,
+        targetAppsCsv: String
+    ) {
+        try {
+            val prefs = try {
+                context.getSharedPreferences("kazi_prefs", Context.MODE_WORLD_READABLE)
+            } catch (_: SecurityException) {
+                context.getSharedPreferences("kazi_prefs", Context.MODE_PRIVATE)
+            }
+            prefs.edit()
+                .putString("lat", lat.toString())
+                .putString("lng", lng.toString())
+                .putFloat("accuracy", accuracy)
+                .putString("altitude", altitude.toString())
+                .putFloat("speed", speed)
+                .putFloat("bearing", bearing)
+                .putBoolean("jitter", jitter)
+                .putBoolean("active", active)
+                .putBoolean("locked", locked)
+                .putString("target_apps", targetAppsCsv.trim())
+                .apply()
+        } catch (_: Exception) {
         }
     }
 

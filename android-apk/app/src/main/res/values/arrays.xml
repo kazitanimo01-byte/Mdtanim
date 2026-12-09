@@ -3,5 +3,7 @@
     <string-array name="xposed_scope">
         <item>android</item>
         <item>com.google.android.gms</item>
+        <item>com.android.phone</item>
+        <item>com.google.android.apps.maps</item>
     </string-array>
 </resources>

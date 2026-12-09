@@ -8,14 +8,16 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import de.robv.android.xposed.IXposedHookLoadPackage
+import de.robv.android.xposed.IXposedHookZygoteInit
 import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.lang.reflect.Modifier
 import kotlin.random.Random
 
-class KaziXposedModule : IXposedHookLoadPackage {
+class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
 
     private data class FixData(
         val lat: Double,
@@ -30,11 +32,22 @@ class KaziXposedModule : IXposedHookLoadPackage {
     )
 
     @Volatile
+    private var xPrefs: XSharedPreferences? = null
+    @Volatile
     private var cachedFix: FixData? = null
     @Volatile
     private var cachedTargets: Set<String> = emptySet()
     @Volatile
     private var lastFetchMs: Long = 0L
+
+    override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam?) {
+        try {
+            xPrefs = XSharedPreferences("com.kazi.gps", "kazi_prefs").apply {
+                makeWorldReadable()
+            }
+        } catch (_: Throwable) {
+        }
+    }
 
     private fun resolveContentResolver(): ContentResolver? {
         AndroidAppHelper.currentApplication()?.contentResolver?.let { return it }
@@ -50,8 +63,44 @@ class KaziXposedModule : IXposedHookLoadPackage {
 
     private fun refreshStateIfNeeded() {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastFetchMs < 350L) return
+        if (now - lastFetchMs < 300L) return
         lastFetchMs = now
+
+        // 1. Primary: XSharedPreferences (works instantly without su)
+        try {
+            val prefs = xPrefs ?: XSharedPreferences("com.kazi.gps", "kazi_prefs").also {
+                it.makeWorldReadable()
+                xPrefs = it
+            }
+            if (prefs.hasFileChanged()) {
+                prefs.reload()
+            }
+            val latStr = prefs.getString("lat", null)
+            val lngStr = prefs.getString("lng", null)
+            if (!latStr.isNullOrBlank() && !lngStr.isNullOrBlank()) {
+                val targetRaw = prefs.getString("target_apps", "")?.trim() ?: ""
+                cachedTargets = if (targetRaw.isEmpty() || targetRaw == "*") {
+                    emptySet()
+                } else {
+                    targetRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                }
+                cachedFix = FixData(
+                    lat = latStr.toDouble(),
+                    lng = lngStr.toDouble(),
+                    accuracy = prefs.getFloat("accuracy", 3.5f),
+                    altitude = prefs.getString("altitude", "14.0")?.toDoubleOrNull() ?: 14.0,
+                    speed = prefs.getFloat("speed", 0f),
+                    bearing = prefs.getFloat("bearing", 0f),
+                    jitter = prefs.getBoolean("jitter", true),
+                    active = prefs.getBoolean("active", false),
+                    locked = prefs.getBoolean("locked", false)
+                )
+                return
+            }
+        } catch (_: Throwable) {
+        }
+
+        // 2. Fallback: Settings.Global written by su
         try {
             val cr = resolveContentResolver() ?: return
             val targetRaw = Settings.Global.getString(cr, "kazi_target_apps")?.trim() ?: ""
@@ -115,19 +164,59 @@ class KaziXposedModule : IXposedHookLoadPackage {
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName == "com.kazi.gps") return
+        if (lpparam.packageName == "com.kazi.gps") {
+            try {
+                XposedHelpers.findAndHookMethod(
+                    "com.kazi.gps.RootHelper",
+                    lpparam.classLoader,
+                    "isXposedActive",
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            param.result = true
+                        }
+                    }
+                )
+            } catch (_: Throwable) {}
+            return
+        }
 
         if (lpparam.packageName == "android") {
             installSystemServerHooks(lpparam.classLoader)
             return
         }
 
-        val pkg = lpparam.packageName
-        installAppProcessHooks(lpparam.classLoader, pkg)
+        if (lpparam.packageName == "com.android.phone") {
+            installPhoneServiceHooks(lpparam.classLoader)
+            return
+        }
+
+        installAppProcessHooks(lpparam.classLoader, lpparam.packageName)
     }
 
-    // System Framework hooks (like XposedFakeLocation's SystemServicesHooks):
-    // intercepts LocationManagerService & LocationProviderManager in system_server per target package.
+    private fun installPhoneServiceHooks(classLoader: ClassLoader) {
+        val phoneMgr = XposedHelpers.findClassIfExists("com.android.phone.PhoneInterfaceManager", classLoader) ?: return
+        try {
+            XposedBridge.hookAllMethods(phoneMgr, "getCellLocation", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val fix = getActiveFix() ?: return
+                    val callerPkg = extractPackageFromArgs(param.args)
+                    if (callerPkg != null && !shouldSpoofPackage(callerPkg)) return
+                    if (fix.active) param.result = null
+                }
+            })
+        } catch (_: Throwable) {}
+        try {
+            XposedBridge.hookAllMethods(phoneMgr, "getAllCellInfo", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val fix = getActiveFix() ?: return
+                    val callerPkg = extractPackageFromArgs(param.args)
+                    if (callerPkg != null && !shouldSpoofPackage(callerPkg)) return
+                    if (fix.active) param.result = emptyList<Any>()
+                }
+            })
+        } catch (_: Throwable) {}
+    }
+
     private fun installSystemServerHooks(classLoader: ClassLoader) {
         val lmsClass = XposedHelpers.findClassIfExists(
             "com.android.server.location.LocationManagerService",
@@ -156,16 +245,12 @@ class KaziXposedModule : IXposedHookLoadPackage {
                         val fix = getActiveFix() ?: return
                         val callerPkg = extractPackageFromArgs(param.args)
                         if (callerPkg != null && !shouldSpoofPackage(callerPkg)) return
-                        // Let getLastLocation / LocationProviderManager serve the spoofed location
-                        if (fix.locked) {
-                            param.result = null
-                        }
+                        param.result = null
                     }
                 })
             } catch (_: Throwable) {}
         }
 
-        // Android 12+ (API 31+) LocationProviderManager$*Registration.acceptLocationChange(LocationResult)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val lpmClass = XposedHelpers.findClassIfExists(
                 "com.android.server.location.provider.LocationProviderManager",
@@ -182,7 +267,7 @@ class KaziXposedModule : IXposedHookLoadPackage {
                             override fun beforeHookedMethod(param: MethodHookParam) {
                                 val fix = getActiveFix() ?: return
                                 val regPkg = extractRegistrationPackage(param.thisObject)
-                                if (!shouldSpoofPackage(regPkg)) return
+                                if (regPkg != null && !shouldSpoofPackage(regPkg)) return
                                 val origResult = param.args.firstOrNull() ?: return
                                 val fakeResult = rebuildLocationResult(origResult, fix) ?: return
                                 param.args[0] = fakeResult
@@ -193,7 +278,6 @@ class KaziXposedModule : IXposedHookLoadPackage {
             }
         }
 
-        // Android 8-11 LocationManagerService$Receiver.callLocationChangedLocked
         val receiverClass = XposedHelpers.findClassIfExists(
             "com.android.server.location.LocationManagerService\$Receiver",
             classLoader
@@ -215,6 +299,29 @@ class KaziXposedModule : IXposedHookLoadPackage {
                                 break
                             }
                         }
+                    }
+                })
+            } catch (_: Throwable) {}
+        }
+
+        // Xiaomi / HyperOS / MIUI blurry location hooks
+        val miuiClass = XposedHelpers.findClassIfExists(
+            "com.android.server.location.MiuiBlurLocationManagerImpl",
+            classLoader
+        ) ?: XposedHelpers.findClassIfExists(
+            "com.android.server.location.MiuiBlurLocationManager",
+            classLoader
+        )
+        if (miuiClass != null) {
+            try {
+                XposedBridge.hookAllMethods(miuiClass, "getBlurryCellInfos", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix() != null) param.result = emptyList<Any>()
+                    }
+                })
+                XposedBridge.hookAllMethods(miuiClass, "getBlurryCellLocation", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix() != null) param.result = null
                     }
                 })
             } catch (_: Throwable) {}
@@ -421,6 +528,57 @@ class KaziXposedModule : IXposedHookLoadPackage {
                         val origList = param.result as? List<*> ?: return
                         val first = origList.firstOrNull() as? Location ?: return
                         param.result = listOf(buildFakeLocation(first, fix))
+                    }
+                })
+            }
+        } catch (_: Throwable) {}
+
+        // 4. Prevent Wi-Fi & Cell Tower triangulation from overriding GPS (like AppWifiHooks)
+        try {
+            val wifiMgr = XposedHelpers.findClassIfExists("android.net.wifi.WifiManager", classLoader)
+            if (wifiMgr != null) {
+                XposedBridge.hookAllMethods(wifiMgr, "getScanResults", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix(pkg) != null) {
+                            param.result = emptyList<Any>()
+                        }
+                    }
+                })
+            }
+            val wifiInfo = XposedHelpers.findClassIfExists("android.net.wifi.WifiInfo", classLoader)
+            if (wifiInfo != null) {
+                XposedHelpers.findAndHookMethod(wifiInfo, "getBSSID", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix(pkg) != null) {
+                            param.result = "02:00:00:00:00:00"
+                        }
+                    }
+                })
+                XposedHelpers.findAndHookMethod(wifiInfo, "getSSID", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix(pkg) != null) {
+                            param.result = "<unknown ssid>"
+                        }
+                    }
+                })
+            }
+        } catch (_: Throwable) {}
+
+        try {
+            val tm = XposedHelpers.findClassIfExists("android.telephony.TelephonyManager", classLoader)
+            if (tm != null) {
+                XposedBridge.hookAllMethods(tm, "getAllCellInfo", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix(pkg) != null) {
+                            param.result = emptyList<Any>()
+                        }
+                    }
+                })
+                XposedBridge.hookAllMethods(tm, "getCellLocation", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix(pkg) != null) {
+                            param.result = null
+                        }
                     }
                 })
             }

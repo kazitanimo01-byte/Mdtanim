@@ -5,8 +5,6 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import org.json.JSONArray
-import org.json.JSONObject
 import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -18,6 +16,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -27,6 +27,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         requestRuntimePermissions()
+
+        // Request root immediately in background so Magisk dialog appears on first launch
+        Thread {
+            RootHelper.grantPrivilegedPermissionsSync(packageName)
+        }.start()
 
         webView = WebView(this)
         setContentView(webView)
@@ -77,6 +82,14 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getRootStatusJson(): String {
             return if (RootHelper.hasRoot) "granted" else "denied"
+        }
+
+        @JavascriptInterface
+        fun getBridgeDiagnosticsJson(): String {
+            return JSONObject().apply {
+                put("root", RootHelper.hasRoot)
+                put("xposed", RootHelper.isXposedActive())
+            }.toString()
         }
 
         @JavascriptInterface
@@ -153,6 +166,22 @@ class MainActivity : AppCompatActivity() {
             locked: Boolean,
             targetAppsCsv: String? = ""
         ) {
+            val targets = targetAppsCsv ?: ""
+            // Write immediately to XSharedPreferences for instant LSPosed hook pickup (no su lag)
+            RootHelper.saveXposedPrefs(
+                context = applicationContext,
+                lat = lat,
+                lng = lng,
+                accuracy = accuracy,
+                altitude = altitude,
+                speed = speedMs,
+                bearing = bearing,
+                jitter = jitter,
+                active = active,
+                locked = locked,
+                targetAppsCsv = targets
+            )
+
             val intent = Intent(this@MainActivity, RootMockLocationService::class.java).apply {
                 putExtra("lat", lat)
                 putExtra("lng", lng)
@@ -163,7 +192,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("jitter", jitter)
                 putExtra("active", active)
                 putExtra("locked", locked)
-                putExtra("targetApps", targetAppsCsv ?: "")
+                putExtra("targetApps", targets)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
