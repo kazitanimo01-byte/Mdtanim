@@ -13,6 +13,7 @@ object RootHelper {
     @JvmStatic
     fun isXposedActive(): Boolean = false
 
+    @Synchronized
     fun grantPrivilegedPermissionsSync(packageName: String): Boolean {
         return try {
             val process = Runtime.getRuntime().exec("su")
@@ -35,7 +36,7 @@ object RootHelper {
         }
     }
 
-    @SuppressLint("WorldReadableFiles")
+    @SuppressLint("WorldReadableFiles", "ApplySharedPref")
     @Suppress("DEPRECATION")
     fun saveXposedPrefs(
         context: Context,
@@ -67,7 +68,7 @@ object RootHelper {
                 .putBoolean("active", active)
                 .putBoolean("locked", locked)
                 .putString("target_apps", targetAppsCsv.trim())
-                .apply()
+                .commit()
         } catch (_: Exception) {
         }
     }

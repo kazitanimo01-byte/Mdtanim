@@ -238,17 +238,6 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
                     }
                 })
             } catch (_: Throwable) {}
-
-            try {
-                XposedBridge.hookAllMethods(lmsClass, "getCurrentLocation", object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix() ?: return
-                        val callerPkg = extractPackageFromArgs(param.args)
-                        if (callerPkg != null && !shouldSpoofPackage(callerPkg)) return
-                        param.result = null
-                    }
-                })
-            } catch (_: Throwable) {}
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

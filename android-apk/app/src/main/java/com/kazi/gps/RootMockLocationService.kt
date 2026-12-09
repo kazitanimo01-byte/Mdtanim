@@ -84,14 +84,13 @@ class RootMockLocationService : Service() {
                 spoofLocked,
                 targetAppsCsv
             )
-            // When LSPosed is active, system_server & app hooks inject real non-mock locations cleanly
-            if (spoofActive && !RootHelper.isXposedActive()) {
+            if (spoofActive) {
                 if (!providersReady) {
                     RootHelper.grantPrivilegedPermissionsSync(packageName)
                     registerProviders()
                 }
                 injectNow()
-            } else {
+            } else if (providersReady) {
                 unregisterProviders()
             }
             publishFixToGlobal()
@@ -168,10 +167,8 @@ class RootMockLocationService : Service() {
     }
 
     private fun unregisterProviders() {
+        if (!providersReady) return
         for (provider in targetProviders) {
-            try {
-                locationManager.setTestProviderEnabled(provider, false)
-            } catch (_: Exception) {}
             try {
                 locationManager.removeTestProvider(provider)
             } catch (_: Exception) {}
