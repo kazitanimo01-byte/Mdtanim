@@ -63,7 +63,7 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
 
     private fun refreshStateIfNeeded() {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastFetchMs < 300L) return
+        if (now - lastFetchMs < 150L) return
         lastFetchMs = now
 
         // 1. Primary: XSharedPreferences (works instantly without su)
@@ -75,6 +75,7 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
             if (prefs.hasFileChanged()) {
                 prefs.reload()
             }
+            val tempPaused = prefs.getBoolean("temp_paused", false)
             val latStr = prefs.getString("lat", null)
             val lngStr = prefs.getString("lng", null)
             if (!latStr.isNullOrBlank() && !lngStr.isNullOrBlank()) {
@@ -92,7 +93,7 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
                     speed = prefs.getFloat("speed", 0f),
                     bearing = prefs.getFloat("bearing", 0f),
                     jitter = prefs.getBoolean("jitter", true),
-                    active = prefs.getBoolean("active", false),
+                    active = prefs.getBoolean("active", false) && !tempPaused,
                     locked = prefs.getBoolean("locked", false)
                 )
                 return

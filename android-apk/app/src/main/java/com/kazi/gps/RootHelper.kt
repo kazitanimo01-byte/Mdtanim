@@ -73,6 +73,23 @@ object RootHelper {
         }
     }
 
+    @SuppressLint("WorldReadableFiles", "ApplySharedPref")
+    @Suppress("DEPRECATION")
+    fun setTempPaused(context: Context, paused: Boolean) {
+        try {
+            val prefs = try {
+                context.getSharedPreferences("kazi_prefs", Context.MODE_WORLD_READABLE)
+            } catch (_: SecurityException) {
+                context.getSharedPreferences("kazi_prefs", Context.MODE_PRIVATE)
+            }
+            prefs.edit()
+                .putBoolean("temp_paused", paused)
+                .commit()
+        } catch (_: Exception) {
+        }
+    }
+
+    @Synchronized
     fun publishGlobalFix(payload: String, targetAppsCsv: String = "") {
         try {
             val process = Runtime.getRuntime().exec("su")

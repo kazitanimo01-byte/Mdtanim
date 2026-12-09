@@ -50,6 +50,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [layersOpen, setLayersOpen] = useState(false);
   const [locating, setLocating] = useState(false);
   const [locateError, setLocateError] = useState<string | null>(null);
+  const [realLocation, setRealLocation] = useState<LatLngLiteral | null>(null);
 
   const handleMapClick = (ev: MapMouseEvent) => {
     const latLng = ev.detail.latLng;
@@ -75,6 +76,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   };
 
   const applyLocatedCoords = (coords: LatLngLiteral) => {
+    setRealLocation(coords);
     if (map) {
       map.panTo(coords);
       map.setZoom(16);
@@ -92,32 +94,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     window.setTimeout(() => setLocateError(null), 4500);
   };
 
-  const handleLocateRealGps = () => {
-    setLocateError(null);
-
-    // 1. Check native Android APK bridge first if available
-    const bridge = (
-      window as unknown as {
-        KaziNative?: { getRealLocationJson?: () => string };
-      }
-    ).KaziNative;
-    if (bridge?.getRealLocationJson) {
-      try {
-        const raw = bridge.getRealLocationJson();
-        if (raw && raw.includes(',')) {
-          const [latS, lngS] = raw.split(',');
-          const lat = Number(latS);
-          const lng = Number(lngS);
-          if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
-            applyLocatedCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
-            return;
-          }
-        }
-      } catch {
-        // Fall through to browser geolocation
-      }
-    }
-
+  const runBrowserGeolocation = () => {
     if (!navigator.geolocation) {
       showLocateFailure();
       return;
@@ -148,6 +125,69 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
     );
+  };
+
+  const handleLocateRealGps = () => {
+    setLocateError(null);
+
+    const bridge = (
+      window as unknown as {
+        KaziNative?: {
+          requestRealLocation?: () => void;
+          getRealLocationJson?: () => string;
+        };
+      }
+    ).KaziNative;
+
+    // 1. Prefer async hardware/network real location request (temporarily pauses mock injection)
+    if (bridge?.requestRealLocation) {
+      setLocating(true);
+      const win = window as unknown as {
+        __kaziOnRealLocation?: (lat: number | null, lng: number | null) => void;
+      };
+      const timeoutId = window.setTimeout(() => {
+        win.__kaziOnRealLocation = undefined;
+        runBrowserGeolocation();
+      }, 6500);
+
+      win.__kaziOnRealLocation = (lat, lng) => {
+        window.clearTimeout(timeoutId);
+        win.__kaziOnRealLocation = undefined;
+        if (typeof lat === 'number' && typeof lng === 'number' && !Number.isNaN(lat) && !Number.isNaN(lng)) {
+          applyLocatedCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+        } else {
+          runBrowserGeolocation();
+        }
+      };
+
+      try {
+        bridge.requestRealLocation();
+        return;
+      } catch {
+        window.clearTimeout(timeoutId);
+        win.__kaziOnRealLocation = undefined;
+      }
+    }
+
+    // 2. Fallback to synchronous snapshot if available
+    if (bridge?.getRealLocationJson) {
+      try {
+        const raw = bridge.getRealLocationJson();
+        if (raw && raw.includes(',')) {
+          const [latS, lngS] = raw.split(',');
+          const lat = Number(latS);
+          const lng = Number(lngS);
+          if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+            applyLocatedCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+            return;
+          }
+        }
+      } catch {
+        // Fall through to browser geolocation
+      }
+    }
+
+    runBrowserGeolocation();
   };
 
   const layerOptions: Array<{ id: MapLayerType; label: string; previewBg: string }> = [
@@ -186,6 +226,15 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         {destination && (
           <AdvancedMarker position={destination} title="Destination">
             <Pin background="#EA4335" borderColor="#991B1B" glyphColor="#FFFFFF" glyphText="B" />
+          </AdvancedMarker>
+        )}
+
+        {/* Real Current Location Indicator */}
+        {realLocation && (
+          <AdvancedMarker position={realLocation} title={t.myLocation} zIndex={40}>
+            <div className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-emerald-600 shadow-md">
+              <div className="h-1.5 w-1.5 rounded-full bg-white" />
+            </div>
           </AdvancedMarker>
         )}
 

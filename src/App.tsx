@@ -308,7 +308,7 @@ const KaziWorkspace: React.FC = () => {
       });
     }, 1500);
     return () => window.clearInterval(id);
-  }, [telemetry.isSpoofing, telemetry.jitterEnabled, isSimulating]);
+  }, [telemetry.isSpoofing, telemetry.jitterEnabled, telemetry.isLocked, isSimulating]);
 
   // Route simulation playback loop
   useEffect(() => {

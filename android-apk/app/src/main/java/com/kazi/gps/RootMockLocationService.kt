@@ -1,14 +1,18 @@
 package com.kazi.gps
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import java.util.Locale
 import java.util.Timer
@@ -30,8 +34,18 @@ class RootMockLocationService : Service() {
     @Volatile private var jitterEnabled = true
     @Volatile private var spoofActive = true
     @Volatile private var spoofLocked = false
+    @Volatile private var tempPausedForRealFix = false
     @Volatile private var targetAppsCsv = ""
     @Volatile private var providersReady = false
+
+    @Volatile private var lastGlobalPushMs = 0L
+    @Volatile private var lastGlobalActive: Boolean? = null
+    @Volatile private var lastGlobalTargets: String? = null
+
+    companion object {
+        const val ACTION_TEMP_PAUSE = "com.kazi.gps.ACTION_TEMP_PAUSE"
+        const val ACTION_TEMP_RESUME = "com.kazi.gps.ACTION_TEMP_RESUME"
+    }
 
     private val targetProviders = listOf(
         LocationManager.GPS_PROVIDER,
@@ -39,19 +53,70 @@ class RootMockLocationService : Service() {
         "fused"
     )
 
+    private fun hasLocationPermission(): Boolean {
+        val fine = ActivityCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ActivityCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
     override fun onCreate() {
         super.onCreate()
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
-        createForegroundNotification("Initializing Root GPS...")
+        RootHelper.setTempPaused(applicationContext, false)
+
+        if (!hasLocationPermission()) {
+            stopSelf()
+            return
+        }
+
+        if (!createForegroundNotification("Initializing Root GPS...")) {
+            stopSelf()
+            return
+        }
+
         rootExecutor.execute {
             RootHelper.grantPrivilegedPermissionsSync(packageName)
             registerProviders()
-            publishFixToGlobal()
+            publishFixToGlobal(force = true)
         }
         startFixTimer(1000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!hasLocationPermission()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        when (intent?.action) {
+            ACTION_TEMP_PAUSE -> {
+                tempPausedForRealFix = true
+                RootHelper.setTempPaused(applicationContext, true)
+                rootExecutor.execute { unregisterProviders() }
+                return START_NOT_STICKY
+            }
+            ACTION_TEMP_RESUME -> {
+                tempPausedForRealFix = false
+                RootHelper.setTempPaused(applicationContext, false)
+                rootExecutor.execute {
+                    if (spoofActive) {
+                        if (!providersReady) {
+                            RootHelper.grantPrivilegedPermissionsSync(packageName)
+                            registerProviders()
+                        }
+                        injectNow()
+                    }
+                }
+                return START_NOT_STICKY
+            }
+        }
+
         val prevLocked = spoofLocked
         intent?.let {
             targetLat = it.getDoubleExtra("lat", targetLat)
@@ -84,7 +149,7 @@ class RootMockLocationService : Service() {
                 spoofLocked,
                 targetAppsCsv
             )
-            if (spoofActive) {
+            if (spoofActive && !tempPausedForRealFix) {
                 if (!providersReady) {
                     RootHelper.grantPrivilegedPermissionsSync(packageName)
                     registerProviders()
@@ -93,7 +158,7 @@ class RootMockLocationService : Service() {
             } else if (providersReady) {
                 unregisterProviders()
             }
-            publishFixToGlobal()
+            publishFixToGlobal(force = false)
         }
 
         val statusText = when {
@@ -102,10 +167,19 @@ class RootMockLocationService : Service() {
             else -> String.format(Locale.US, "Active: %.5f, %.5f", targetLat, targetLng)
         }
         updateNotification(statusText)
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
-    private fun publishFixToGlobal() {
+    private fun publishFixToGlobal(force: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val stateChanged = (lastGlobalActive != spoofActive) || (lastGlobalTargets != targetAppsCsv)
+        if (!force && !stateChanged && now - lastGlobalPushMs < 750L) {
+            return
+        }
+        lastGlobalPushMs = now
+        lastGlobalActive = spoofActive
+        lastGlobalTargets = targetAppsCsv
+
         val payload = String.format(
             Locale.US,
             "%.6f,%.6f,%.1f,%.1f,%.2f,%.1f,%s,%s,%s",
@@ -122,29 +196,41 @@ class RootMockLocationService : Service() {
         RootHelper.publishGlobalFix(payload, targetAppsCsv)
     }
 
-    private fun createForegroundNotification(text: String) {
-        val channelId = "kazi_gps_channel"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(channelId, "kazi GPS", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+    private fun createForegroundNotification(text: String): Boolean {
+        return try {
+            val channelId = "kazi_gps_channel"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(channelId, "kazi GPS", NotificationManager.IMPORTANCE_LOW)
+                getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+            }
+            val notif = NotificationCompat.Builder(this, channelId)
+                .setContentTitle("kazi")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setOngoing(true)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(101, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(101, notif)
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
-        val notif = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("kazi")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setOngoing(true)
-            .build()
-        startForeground(101, notif)
     }
 
     private fun updateNotification(text: String) {
-        val notif = NotificationCompat.Builder(this, "kazi_gps_channel")
-            .setContentTitle("kazi")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setOngoing(true)
-            .build()
-        getSystemService(NotificationManager::class.java).notify(101, notif)
+        try {
+            val notif = NotificationCompat.Builder(this, "kazi_gps_channel")
+                .setContentTitle("kazi")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setOngoing(true)
+                .build()
+            getSystemService(NotificationManager::class.java)?.notify(101, notif)
+        } catch (_: Exception) {
+        }
     }
 
     private fun registerProviders() {
@@ -197,7 +283,7 @@ class RootMockLocationService : Service() {
     }
 
     private fun injectNow() {
-        if (!spoofActive || !providersReady) return
+        if (!spoofActive || tempPausedForRealFix || !providersReady) return
         for (provider in targetProviders) {
             try {
                 locationManager.setTestProviderLocation(provider, buildMockLocation(provider))
@@ -211,7 +297,7 @@ class RootMockLocationService : Service() {
         timer = Timer(true)
         timer?.scheduleAtFixedRate(object : TimerTask() {
             override fun run() {
-                if (!spoofActive) return
+                if (!spoofActive || tempPausedForRealFix) return
                 if (!providersReady) return
                 injectNow()
             }
@@ -219,6 +305,7 @@ class RootMockLocationService : Service() {
     }
 
     override fun onDestroy() {
+        RootHelper.setTempPaused(applicationContext, false)
         timer?.cancel()
         unregisterProviders()
         rootExecutor.shutdownNow()

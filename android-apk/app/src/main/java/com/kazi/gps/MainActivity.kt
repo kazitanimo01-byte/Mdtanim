@@ -5,11 +5,18 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -21,16 +28,35 @@ import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile private var isActivityForeground = false
+    @Volatile private var pendingServiceExtras: Bundle? = null
+    @Volatile private var cachedRealLat: Double? = null
+    @Volatile private var cachedRealLng: Double? = null
+
+    companion object {
+        private const val TARGET_URL =
+            "https://ais-pre-o74clai5bcgkzgjdh62wgx-420825963713.europe-west2.run.app"
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        RootHelper.setTempPaused(applicationContext, false)
         requestRuntimePermissions()
+        seedRealLocationSnapshot()
 
         // Request root immediately in background so Magisk dialog appears on first launch
         Thread {
-            RootHelper.grantPrivilegedPermissionsSync(packageName)
+            val ok = RootHelper.grantPrivilegedPermissionsSync(packageName)
+            if (ok) {
+                val pending = pendingServiceExtras
+                if (pending != null && hasLocationPermission()) {
+                    mainHandler.post { startSpoofServiceSafely(pending) }
+                }
+            }
         }.start()
 
         webView = WebView(this)
@@ -48,7 +74,23 @@ class MainActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             setGeolocationEnabled(true)
         }
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                // Recover cleanly if Chromium WebView renderer ever crashes
+                mainHandler.post {
+                    try {
+                        if (!isFinishing && !isDestroyed) {
+                            webView.loadUrl(TARGET_URL)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                return true
+            }
+        }
         webView.webChromeClient = object : WebChromeClient() {
             override fun onGeolocationPermissionsShowPrompt(
                 origin: String?,
@@ -59,7 +101,129 @@ class MainActivity : AppCompatActivity() {
         }
         webView.addJavascriptInterface(KaziNativeBridge(), "KaziNative")
 
-        webView.loadUrl("https://ais-pre-o74clai5bcgkzgjdh62wgx-420825963713.europe-west2.run.app")
+        webView.loadUrl(TARGET_URL)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isActivityForeground = true
+        val pending = pendingServiceExtras
+        if (pending != null && hasLocationPermission()) {
+            startSpoofServiceSafely(pending)
+        }
+    }
+
+    override fun onPause() {
+        isActivityForeground = false
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        RootHelper.setTempPaused(applicationContext, false)
+        try {
+            webView.destroy()
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 100 && hasLocationPermission()) {
+            seedRealLocationSnapshot()
+            pendingServiceExtras?.let { startSpoofServiceSafely(it) }
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val hasFine = ActivityCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ActivityCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return hasFine || hasCoarse
+    }
+
+    private fun startSpoofServiceSafely(extras: Bundle) {
+        if (!hasLocationPermission()) {
+            pendingServiceExtras = extras
+            return
+        }
+        pendingServiceExtras = null
+        val intent = Intent(this, RootMockLocationService::class.java).apply {
+            putExtras(extras)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isActivityForeground) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {
+            // Do not crash if Android blocks background FGS start; Xposed prefs are already saved
+            pendingServiceExtras = extras
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun seedRealLocationSnapshot() {
+        if (!hasLocationPermission()) return
+        try {
+            val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+            val providers = mutableListOf(
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER,
+                LocationManager.GPS_PROVIDER
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                providers.add(0, LocationManager.FUSED_PROVIDER)
+            }
+            for (p in providers) {
+                try {
+                    val loc = lm.getLastKnownLocation(p)
+                    if (loc != null && !loc.isFromMockProvider) {
+                        cachedRealLat = loc.latitude
+                        cachedRealLng = loc.longitude
+                        return
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun sendServiceAction(action: String) {
+        if (!hasLocationPermission()) return
+        val intent = Intent(this, RootMockLocationService::class.java).apply {
+            this.action = action
+        }
+        try {
+            startService(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun deliverRealLocationToWeb(lat: Double?, lng: Double?) {
+        if (isFinishing || isDestroyed) return
+        webView.post {
+            try {
+                val js = if (lat != null && lng != null) {
+                    "window.__kaziOnRealLocation && window.__kaziOnRealLocation($lat, $lng);"
+                } else {
+                    "window.__kaziOnRealLocation && window.__kaziOnRealLocation(null, null);"
+                }
+                webView.evaluateJavascript(js, null)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun requestRuntimePermissions() {
@@ -96,11 +260,15 @@ class MainActivity : AppCompatActivity() {
         fun getInstalledAppsJson(): String {
             return try {
                 val pm = packageManager
-                val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                val apps = pm.getInstalledApplications(0)
                 val items = apps.filter { it.packageName != packageName }
                     .map { info ->
                         val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                        val label = pm.getApplicationLabel(info).toString()
+                        val label = try {
+                            pm.getApplicationLabel(info)?.toString() ?: info.packageName
+                        } catch (_: Exception) {
+                            info.packageName
+                        }
                         Triple(label, info.packageName, isSystem)
                     }
                     .filter { (_, pkg, isSystem) ->
@@ -124,33 +292,110 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getRealLocationJson(): String {
-            return try {
-                val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
-                val hasFine = ActivityCompat.checkSelfPermission(
-                    this@MainActivity,
-                    Manifest.permission.ACCESS_FINE_LOCATION
-                ) == PackageManager.PERMISSION_GRANTED
-                val hasCoarse = ActivityCompat.checkSelfPermission(
-                    this@MainActivity,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!hasFine && !hasCoarse) return ""
+            seedRealLocationSnapshot()
+            val lat = cachedRealLat
+            val lng = cachedRealLng
+            return if (lat != null && lng != null) "$lat,$lng" else ""
+        }
 
-                val providers = listOf(
-                    android.location.LocationManager.NETWORK_PROVIDER,
-                    android.location.LocationManager.PASSIVE_PROVIDER,
-                    android.location.LocationManager.GPS_PROVIDER
+        @SuppressLint("MissingPermission")
+        @JavascriptInterface
+        fun requestRealLocation() {
+            if (!hasLocationPermission()) {
+                mainHandler.post { requestRuntimePermissions() }
+                deliverRealLocationToWeb(cachedRealLat, cachedRealLng)
+                return
+            }
+
+            // Pause BOTH Xposed hooks and RootMockLocationService test providers temporarily
+            RootHelper.setTempPaused(applicationContext, true)
+            sendServiceAction(RootMockLocationService.ACTION_TEMP_PAUSE)
+
+            mainHandler.postDelayed({
+                val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+                var finished = false
+                var activeListener: LocationListener? = null
+                val signals = mutableListOf<CancellationSignal>()
+
+                fun finish(lat: Double?, lng: Double?) {
+                    if (finished) return
+                    finished = true
+                    for (sig in signals) {
+                        try {
+                            sig.cancel()
+                        } catch (_: Exception) {}
+                    }
+                    activeListener?.let {
+                        try {
+                            lm.removeUpdates(it)
+                        } catch (_: Exception) {}
+                    }
+                    RootHelper.setTempPaused(applicationContext, false)
+                    sendServiceAction(RootMockLocationService.ACTION_TEMP_RESUME)
+                    if (lat != null && lng != null) {
+                        cachedRealLat = lat
+                        cachedRealLng = lng
+                    }
+                    deliverRealLocationToWeb(lat ?: cachedRealLat, lng ?: cachedRealLng)
+                }
+
+                val providers = mutableListOf(
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.GPS_PROVIDER
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    providers.add(0, LocationManager.FUSED_PROVIDER)
+                }
+
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        if (!location.isFromMockProvider) {
+                            finish(location.latitude, location.longitude)
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }
+                activeListener = listener
+
+                var requestedAny = false
                 for (p in providers) {
-                    val loc = lm.getLastKnownLocation(p)
-                    if (loc != null && !loc.isFromMockProvider) {
-                        return "${loc.latitude},${loc.longitude}"
+                    try {
+                        if (lm.isProviderEnabled(p)) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val sig = CancellationSignal()
+                                signals.add(sig)
+                                lm.getCurrentLocation(
+                                    p,
+                                    sig,
+                                    mainExecutor
+                                ) { loc ->
+                                    if (loc != null && !loc.isFromMockProvider) {
+                                        finish(loc.latitude, loc.longitude)
+                                    }
+                                }
+                                requestedAny = true
+                            }
+                            lm.requestLocationUpdates(p, 0L, 0f, listener, Looper.getMainLooper())
+                            requestedAny = true
+                        }
+                    } catch (_: Exception) {
                     }
                 }
-                ""
-            } catch (_: Exception) {
-                ""
-            }
+
+                if (!requestedAny) {
+                    seedRealLocationSnapshot()
+                    finish(cachedRealLat, cachedRealLng)
+                    return@postDelayed
+                }
+
+                mainHandler.postDelayed({
+                    seedRealLocationSnapshot()
+                    finish(cachedRealLat, cachedRealLng)
+                }, 5000L)
+            }, 350L)
         }
 
         @JavascriptInterface
@@ -167,7 +412,7 @@ class MainActivity : AppCompatActivity() {
             targetAppsCsv: String? = ""
         ) {
             val targets = targetAppsCsv ?: ""
-            // Write immediately to XSharedPreferences for instant LSPosed hook pickup (no su lag)
+            // Write immediately to XSharedPreferences for instant LSPosed hook pickup
             RootHelper.saveXposedPrefs(
                 context = applicationContext,
                 lat = lat,
@@ -182,23 +427,19 @@ class MainActivity : AppCompatActivity() {
                 targetAppsCsv = targets
             )
 
-            val intent = Intent(this@MainActivity, RootMockLocationService::class.java).apply {
-                putExtra("lat", lat)
-                putExtra("lng", lng)
-                putExtra("accuracy", accuracy)
-                putExtra("altitude", altitude)
-                putExtra("speed", speedMs)
-                putExtra("bearing", bearing)
-                putExtra("jitter", jitter)
-                putExtra("active", active)
-                putExtra("locked", locked)
-                putExtra("targetApps", targets)
+            val extras = Bundle().apply {
+                putDouble("lat", lat)
+                putDouble("lng", lng)
+                putFloat("accuracy", accuracy)
+                putDouble("altitude", altitude)
+                putFloat("speed", speedMs)
+                putFloat("bearing", bearing)
+                putBoolean("jitter", jitter)
+                putBoolean("active", active)
+                putBoolean("locked", locked)
+                putString("targetApps", targets)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
+            startSpoofServiceSafely(extras)
         }
     }
 }
