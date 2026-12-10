@@ -169,22 +169,13 @@ export const TargetAppsModal: React.FC<TargetAppsModalProps> = ({
                   </div>
 
                   {typeof nativeBridge?.openAndroidSettings === 'function' && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => nativeBridge.openAndroidSettings?.('overlay')}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        {t.openDisplayOverlayBtn}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => nativeBridge.openAndroidSettings?.('accessibility')}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        {t.openAccessibilityBtn}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => nativeBridge.openAndroidSettings?.('overlay')}
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {t.openDisplayOverlayBtn}
+                    </button>
                   )}
 
                   {detectedPackages.length > 0 && (
