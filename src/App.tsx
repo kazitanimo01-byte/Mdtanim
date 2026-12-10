@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { APIProvider, useMap } from '@vis.gl/react-google-maps';
-import { ControlDrawer } from './components/ControlDrawer';
+import { InputCoordinateModal } from './components/InputCoordinateModal';
 import { JoystickPad } from './components/JoystickPad';
 import { MapCanvas } from './components/MapCanvas';
-import { SearchBar } from './components/SearchBar';
+import { SavedSpotsOverlay } from './components/SavedSpotsOverlay';
+import { SearchRouteModal } from './components/SearchRouteModal';
+import { SettingsModal } from './components/SettingsModal';
+import { TargetAppsModal } from './components/TargetAppsModal';
 import { useRouteCalculator } from './hooks/useRouteCalculator';
 import { RIDER_MODE_SPEEDS, translations } from './i18n/translations';
 import type {
-  DrawerTab,
   Language,
   LatLngLiteral,
   MapLayerType,
@@ -108,20 +110,24 @@ function loadTargetConfig(): { mode: TargetAppMode; apps: TargetAppEntry[] } {
   }
 }
 
-const KaziWorkspace: React.FC = () => {
+const Workspace: React.FC = () => {
   const map = useMap();
 
   const [lang, setLang] = useState<Language>('bn');
   const t = translations[lang];
 
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
-  );
-  const [activeTab, setActiveTab] = useState<DrawerTab>('location');
   const [mapLayer, setMapLayer] = useState<MapLayerType>('roadmap');
   const [joystickOpen, setJoystickOpen] = useState(false);
 
+  // Floating overlay modals matching reference design
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [savedListOpen, setSavedListOpen] = useState(false);
+  const [targetAppsOpen, setTargetAppsOpen] = useState(false);
+  const [searchRouteOpen, setSearchRouteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const [telemetry, setTelemetry] = useState<SpoofTelemetry>(loadTelemetry);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
   const [lockWarning, setLockWarning] = useState<string | null>(null);
   const [rootStatus, setRootStatus] = useState<'unknown' | 'granted' | 'missing'>('unknown');
   const [xposedStatus, setXposedStatus] = useState<'unknown' | 'active' | 'inactive'>('unknown');
@@ -156,12 +162,17 @@ const KaziWorkspace: React.FC = () => {
   const speedKmhRef = useRef(telemetry.speedKmh);
   speedKmhRef.current = telemetry.speedKmh;
 
+  const showToast = useCallback((msg: string) => {
+    setStatusToast(msg);
+    window.setTimeout(() => setStatusToast(null), 2600);
+  }, []);
+
   // Persist saved spots
   useEffect(() => {
     try {
       localStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(savedSpots));
     } catch {
-      // Ignore storage quota issues
+      // Ignore
     }
   }, [savedSpots]);
 
@@ -170,7 +181,7 @@ const KaziWorkspace: React.FC = () => {
     try {
       localStorage.setItem(TELEMETRY_KEY, JSON.stringify(telemetry));
     } catch {
-      // Ignore storage quota issues
+      // Ignore
     }
   }, [telemetry]);
 
@@ -182,7 +193,7 @@ const KaziWorkspace: React.FC = () => {
         JSON.stringify({ mode: targetMode, apps: targetApps })
       );
     } catch {
-      // Ignore storage quota issues
+      // Ignore
     }
   }, [targetMode, targetApps]);
 
@@ -219,7 +230,7 @@ const KaziWorkspace: React.FC = () => {
         return merged;
       });
     } catch {
-      // Ignore malformed app JSON
+      // Ignore
     }
   }, []);
 
@@ -227,7 +238,7 @@ const KaziWorkspace: React.FC = () => {
     reloadPhoneApps();
   }, [reloadPhoneApps]);
 
-  // Sync coordinates & target apps directly to Android APK RootMockLocationService when running inside WebView
+  // Sync coordinates & target apps to Android APK RootMockLocationService / Xposed
   useEffect(() => {
     const bridge = (
       window as unknown as {
@@ -282,7 +293,7 @@ const KaziWorkspace: React.FC = () => {
         setRootStatus(diag.root ? 'granted' : 'missing');
         setXposedStatus(diag.xposed ? 'active' : 'inactive');
       } catch {
-        // Ignore bridge diagnostic errors
+        // Ignore
       }
     } else if (bridge?.getRootStatusJson) {
       try {
@@ -290,12 +301,12 @@ const KaziWorkspace: React.FC = () => {
         if (res === 'granted') setRootStatus('granted');
         else if (res === 'denied') setRootStatus('missing');
       } catch {
-        // Ignore bridge check errors
+        // Ignore
       }
     }
   }, [telemetry, targetMode, targetApps]);
 
-  // Subtle natural GPS jitter when stationary and spoofing is active (suppressed when hard-locked)
+  // Subtle natural GPS jitter when stationary and unlocked
   const [jitterOffset, setJitterOffset] = useState<LatLngLiteral>({ lat: 0, lng: 0 });
   useEffect(() => {
     if (!telemetry.isSpoofing || !telemetry.jitterEnabled || telemetry.isLocked || isSimulating) {
@@ -348,7 +359,7 @@ const KaziWorkspace: React.FC = () => {
 
   const triggerLockedNotice = useCallback(() => {
     setLockWarning(t.lockedNotice);
-    window.setTimeout(() => setLockWarning(null), 3500);
+    window.setTimeout(() => setLockWarning(null), 3200);
   }, [t.lockedNotice]);
 
   const handleToggleLock = useCallback(() => {
@@ -358,13 +369,27 @@ const KaziWorkspace: React.FC = () => {
       if (nextLocked) {
         setIsSimulating(false);
       }
+      showToast(nextLocked ? t.locationLocked : t.locationUnlocked);
       return {
         ...prev,
         isLocked: nextLocked,
         isSpoofing: nextLocked ? true : prev.isSpoofing,
       };
     });
-  }, []);
+  }, [showToast, t.locationLocked, t.locationUnlocked]);
+
+  const handleClearPin = useCallback(() => {
+    setIsSimulating(false);
+    setOrigin(null);
+    setDestination(null);
+    resetRoute();
+    setTelemetry((prev) => ({
+      ...prev,
+      isSpoofing: false,
+      isLocked: false,
+    }));
+    showToast(t.pinCleared);
+  }, [resetRoute, showToast, t.pinCleared]);
 
   const handleJumpToCoords = useCallback(
     (coords: LatLngLiteral, lockAfter = false) => {
@@ -379,10 +404,32 @@ const KaziWorkspace: React.FC = () => {
       }));
       if (map) {
         map.panTo(coords);
+        if ((map.getZoom() ?? 0) < 15) map.setZoom(16);
       }
     },
     [map]
   );
+
+  const handleSaveCoordinate = useCallback(
+    (coords: LatLngLiteral, name: string, lockAfter: boolean) => {
+      const spot: SavedSpot = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name,
+        address: `${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`,
+        lat: coords.lat,
+        lng: coords.lng,
+        createdAt: Date.now(),
+      };
+      setSavedSpots((prev) => [spot, ...prev]);
+      handleJumpToCoords(coords, lockAfter);
+      showToast(`${t.spotSavedNotice}: ${name}`);
+    },
+    [handleJumpToCoords, showToast, t.spotSavedNotice]
+  );
+
+  const handleDeleteSpot = useCallback((id: string) => {
+    setSavedSpots((prev) => prev.filter((s) => s.id !== id));
+  }, []);
 
   const handleMapClickCoordinates = useCallback(
     (coords: LatLngLiteral) => {
@@ -390,12 +437,14 @@ const KaziWorkspace: React.FC = () => {
         setOrigin(coords);
         setOriginLabel(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
         setPickTarget('none');
+        setSearchRouteOpen(true);
         return;
       }
       if (pickTarget === 'destination') {
         setDestination(coords);
         setDestinationLabel(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
         setPickTarget('none');
+        setSearchRouteOpen(true);
         return;
       }
 
@@ -437,25 +486,6 @@ const KaziWorkspace: React.FC = () => {
     },
     [map, telemetry.isLocked, triggerLockedNotice]
   );
-
-  const handleSaveCurrentSpot = useCallback(
-    (name: string) => {
-      const spot: SavedSpot = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name,
-        address: `${telemetry.position.lat.toFixed(5)}, ${telemetry.position.lng.toFixed(5)}`,
-        lat: telemetry.position.lat,
-        lng: telemetry.position.lng,
-        createdAt: Date.now(),
-      };
-      setSavedSpots((prev) => [spot, ...prev]);
-    },
-    [telemetry.position]
-  );
-
-  const handleDeleteSpot = useCallback((id: string) => {
-    setSavedSpots((prev) => prev.filter((s) => s.id !== id));
-  }, []);
 
   const handleComputeRoute = useCallback(() => {
     if (!origin || !destination) return;
@@ -502,54 +532,71 @@ const KaziWorkspace: React.FC = () => {
         bearing={telemetry.bearing}
         isSpoofing={telemetry.isSpoofing}
         isLocked={telemetry.isLocked}
+        onToggleSpoofing={() => {
+          setTelemetry((prev) => {
+            const next = !prev.isSpoofing;
+            showToast(next ? t.spoofActive : t.spoofPaused);
+            return { ...prev, isSpoofing: next };
+          });
+        }}
         onToggleLock={handleToggleLock}
+        onClearPin={handleClearPin}
+        onOpenSaveModal={() => setSaveModalOpen(true)}
+        onOpenSavedList={() => setSavedListOpen(true)}
+        onOpenTargetApps={() => setTargetAppsOpen(true)}
+        onOpenSearchRoute={() => setSearchRouteOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        joystickOpen={joystickOpen}
+        onToggleJoystick={() => setJoystickOpen((v) => !v)}
+        statusToast={statusToast}
         lockWarning={lockWarning}
         onUnlockFromToast={() => {
           setLockWarning(null);
           setTelemetry((prev) => ({ ...prev, isLocked: false }));
         }}
         mapLayer={mapLayer}
-        onChangeLayer={setMapLayer}
         origin={origin}
         destination={destination}
         pickTarget={pickTarget}
         onMapClickCoordinates={handleMapClickCoordinates}
-        drawerOpen={drawerOpen}
       />
 
-      <SearchBar
-        lang={lang}
+      {joystickOpen && (
+        <JoystickPad
+          title={t.joystickTitle}
+          hint={t.joystickHint}
+          speedKmh={telemetry.speedKmh}
+          isSpoofing={telemetry.isSpoofing}
+          onMove={handleJoystickMove}
+          onClose={() => setJoystickOpen(false)}
+        />
+      )}
+
+      <InputCoordinateModal
+        open={saveModalOpen}
+        initialCoords={telemetry.position}
+        initialLocked={telemetry.isLocked}
         t={t}
-        drawerOpen={drawerOpen}
-        onToggleDrawer={() => setDrawerOpen((v) => !v)}
-        onOpenTab={(tab) => {
-          setActiveTab(tab);
-          setDrawerOpen(true);
+        onClose={() => setSaveModalOpen(false)}
+        onSaveCoordinate={handleSaveCoordinate}
+      />
+
+      <SavedSpotsOverlay
+        open={savedListOpen}
+        spots={savedSpots}
+        t={t}
+        onClose={() => setSavedListOpen(false)}
+        onSelectSpot={(coords, name) => {
+          handleJumpToCoords(coords);
+          showToast(name);
         }}
-        onSelectCoordinates={(coords) => handleJumpToCoords(coords)}
-        isSpoofing={telemetry.isSpoofing}
-        onToggleSpoofing={() =>
-          setTelemetry((prev) => ({ ...prev, isSpoofing: !prev.isSpoofing }))
-        }
-        isLocked={telemetry.isLocked}
-        onToggleLock={handleToggleLock}
-        joystickOpen={joystickOpen}
-        onToggleJoystick={() => setJoystickOpen((v) => !v)}
-        onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+        onDeleteSpot={handleDeleteSpot}
+        onOpenAddCoordinate={() => setSaveModalOpen(true)}
       />
 
-      <ControlDrawer
-        lang={lang}
+      <TargetAppsModal
+        open={targetAppsOpen}
         t={t}
-        open={drawerOpen}
-        onToggleOpen={() => setDrawerOpen((v) => !v)}
-        activeTab={activeTab}
-        onChangeTab={setActiveTab}
-        telemetry={telemetry}
-        onToggleSpoofing={() =>
-          setTelemetry((prev) => ({ ...prev, isSpoofing: !prev.isSpoofing }))
-        }
-        onToggleLock={handleToggleLock}
         rootStatus={rootStatus}
         xposedStatus={xposedStatus}
         targetMode={targetMode}
@@ -574,11 +621,15 @@ const KaziWorkspace: React.FC = () => {
           setTargetMode('selected');
         }}
         onReloadPhoneApps={reloadPhoneApps}
-        onJumpToCoords={handleJumpToCoords}
+        onClose={() => setTargetAppsOpen(false)}
+      />
+
+      <SearchRouteModal
+        open={searchRouteOpen}
+        t={t}
+        telemetry={telemetry}
+        onJumpToCoords={(coords) => handleJumpToCoords(coords)}
         onUpdateTelemetry={(patch) => setTelemetry((prev) => ({ ...prev, ...patch }))}
-        savedSpots={savedSpots}
-        onSaveCurrentSpot={handleSaveCurrentSpot}
-        onDeleteSpot={handleDeleteSpot}
         origin={origin}
         originLabel={originLabel}
         onChangeOriginText={setOriginLabel}
@@ -615,21 +666,24 @@ const KaziWorkspace: React.FC = () => {
         onToggleLoop={() => setLoopRoute((v) => !v)}
         routeProgressPct={routeProgressPct}
         remainingMeters={remainingMeters}
-        joystickOpen={joystickOpen}
-        onToggleJoystick={() => setJoystickOpen((v) => !v)}
-        onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+        onClose={() => setSearchRouteOpen(false)}
       />
 
-      {joystickOpen && (
-        <JoystickPad
-          title={t.joystickTitle}
-          hint={t.joystickHint}
-          speedKmh={telemetry.speedKmh}
-          isSpoofing={telemetry.isSpoofing}
-          onMove={handleJoystickMove}
-          onClose={() => setJoystickOpen(false)}
-        />
-      )}
+      <SettingsModal
+        open={settingsOpen}
+        lang={lang}
+        t={t}
+        telemetry={telemetry}
+        onUpdateTelemetry={(patch) => setTelemetry((prev) => ({ ...prev, ...patch }))}
+        onToggleLock={handleToggleLock}
+        mapLayer={mapLayer}
+        onChangeLayer={setMapLayer}
+        onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+        rootStatus={rootStatus}
+        xposedStatus={xposedStatus}
+        onOpenTargetApps={() => setTargetAppsOpen(true)}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 };
@@ -665,7 +719,7 @@ export default function App() {
 
       <div className="relative min-h-0 flex-1">
         <APIProvider apiKey={apiKey} libraries={['places', 'routes', 'marker']}>
-          <KaziWorkspace />
+          <Workspace />
         </APIProvider>
       </div>
     </div>

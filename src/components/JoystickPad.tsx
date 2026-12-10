@@ -95,7 +95,7 @@ export const JoystickPad: React.FC<JoystickPadProps> = ({
   }, [speedKmh]);
 
   return (
-    <div className="fixed bottom-24 right-4 z-30 w-[196px] rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-[0_8px_28px_rgba(0,0,0,0.2)] backdrop-blur-md md:bottom-44 md:right-4">
+    <div className="fixed bottom-24 left-3 z-30 w-[192px] rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-[0_8px_28px_rgba(0,0,0,0.2)] backdrop-blur-md">
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <span className="truncate text-xs font-semibold text-slate-800">{title}</span>
         <button

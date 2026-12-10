@@ -6,7 +6,22 @@ import {
   Pin,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { Crosshair, Layers, Loader2, LocateFixed, Lock, Minus, Plus, Unlock } from 'lucide-react';
+import {
+  Gamepad2,
+  Heart,
+  Loader2,
+  LocateFixed,
+  Lock,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  Save,
+  Search,
+  Settings,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
 import type { LatLngLiteral, MapLayerType, MapPickTarget } from '../types/location';
 
 interface MapCanvasProps {
@@ -16,16 +31,24 @@ interface MapCanvasProps {
   bearing: number;
   isSpoofing: boolean;
   isLocked: boolean;
+  onToggleSpoofing: () => void;
   onToggleLock: () => void;
+  onClearPin: () => void;
+  onOpenSaveModal: () => void;
+  onOpenSavedList: () => void;
+  onOpenTargetApps: () => void;
+  onOpenSearchRoute: () => void;
+  onOpenSettings: () => void;
+  joystickOpen: boolean;
+  onToggleJoystick: () => void;
+  statusToast: string | null;
   lockWarning: string | null;
   onUnlockFromToast: () => void;
   mapLayer: MapLayerType;
-  onChangeLayer: (layer: MapLayerType) => void;
   origin: LatLngLiteral | null;
   destination: LatLngLiteral | null;
   pickTarget: MapPickTarget;
   onMapClickCoordinates: (coords: LatLngLiteral) => void;
-  drawerOpen: boolean;
 }
 
 export const MapCanvas: React.FC<MapCanvasProps> = ({
@@ -35,19 +58,26 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   bearing,
   isSpoofing,
   isLocked,
+  onToggleSpoofing,
   onToggleLock,
+  onClearPin,
+  onOpenSaveModal,
+  onOpenSavedList,
+  onOpenTargetApps,
+  onOpenSearchRoute,
+  onOpenSettings,
+  joystickOpen,
+  onToggleJoystick,
+  statusToast,
   lockWarning,
   onUnlockFromToast,
   mapLayer,
-  onChangeLayer,
   origin,
   destination,
   pickTarget,
   onMapClickCoordinates,
-  drawerOpen,
 }) => {
   const map = useMap();
-  const [layersOpen, setLayersOpen] = useState(false);
   const [locating, setLocating] = useState(false);
   const [locateError, setLocateError] = useState<string | null>(null);
   const [realLocation, setRealLocation] = useState<LatLngLiteral | null>(null);
@@ -65,14 +95,6 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     if (!map) return;
     const current = map.getZoom() ?? 15;
     map.setZoom(Math.max(2, Math.min(21, current + delta)));
-  };
-
-  const handleRecenterPin = () => {
-    if (!map) return;
-    map.panTo(spoofPosition);
-    if ((map.getZoom() ?? 0) < 15) {
-      map.setZoom(16);
-    }
   };
 
   const applyLocatedCoords = (coords: LatLngLiteral) => {
@@ -109,7 +131,6 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         });
       },
       () => {
-        // Fallback to network / low-accuracy location (works reliably indoors)
         navigator.geolocation.getCurrentPosition(
           (pos) => {
             applyLocatedCoords({
@@ -139,7 +160,6 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       }
     ).KaziNative;
 
-    // 1. Prefer async hardware/network real location request (temporarily pauses mock injection)
     if (bridge?.requestRealLocation) {
       setLocating(true);
       const win = window as unknown as {
@@ -169,7 +189,6 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       }
     }
 
-    // 2. Fallback to synchronous snapshot if available
     if (bridge?.getRealLocationJson) {
       try {
         const raw = bridge.getRealLocationJson();
@@ -183,19 +202,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           }
         }
       } catch {
-        // Fall through to browser geolocation
+        // Fall through
       }
     }
 
     runBrowserGeolocation();
   };
 
-  const layerOptions: Array<{ id: MapLayerType; label: string; previewBg: string }> = [
-    { id: 'roadmap', label: t.layerDefault, previewBg: 'bg-[#e8eef3]' },
-    { id: 'satellite', label: t.layerSatellite, previewBg: 'bg-[#263829]' },
-    { id: 'terrain', label: t.layerTerrain, previewBg: 'bg-[#dce7d5]' },
-    { id: 'hybrid', label: t.layerHybrid, previewBg: 'bg-[#1e2d24]' },
-  ];
+  const activeToast = locateError || lockWarning || statusToast;
 
   return (
     <div className="relative h-full w-full">
@@ -238,38 +252,35 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           </AdvancedMarker>
         )}
 
-        {/* Spoofed GPS Blue Dot Marker */}
-        <AdvancedMarker position={spoofPosition} title="Spoofed GPS Location" zIndex={50}>
+        {/* Spoofed GPS Marker (Orange/Amber ring + Blue core dot + Heading pointer) */}
+        <AdvancedMarker position={spoofPosition} title="GPS Pin" zIndex={50}>
           <div className="relative flex items-center justify-center">
-            {/* Soft Accuracy Halo */}
             <div
-              className={`h-14 w-14 rounded-full border transition-colors ${
+              className={`h-8 w-8 rounded-full border-[3px] shadow-md transition-colors ${
                 isSpoofing
-                  ? 'border-[#1A73E8]/35 bg-[#1A73E8]/15'
-                  : 'border-slate-400/35 bg-slate-500/15'
+                  ? 'border-[#EA580C] bg-[#EA580C]/20'
+                  : 'border-slate-500 bg-slate-500/15'
               }`}
             />
-            {/* Directional Heading Cone */}
             <div
               style={{ transform: `rotate(${bearing}deg)` }}
-              className="pointer-events-none absolute inset-0 flex items-start justify-center"
+              className="pointer-events-none absolute -inset-1.5 flex items-start justify-center"
             >
               <div
-                className={`mt-0.5 h-0 w-0 border-x-[6px] border-b-[10px] border-x-transparent ${
-                  isSpoofing ? 'border-b-[#1A73E8]/75' : 'border-b-slate-500/60'
+                className={`h-0 w-0 border-x-[5px] border-b-[8px] border-x-transparent ${
+                  isSpoofing ? 'border-b-[#1A73E8]' : 'border-b-slate-500'
                 }`}
               />
             </div>
-            {/* Authentic Google Maps Blue Core Dot */}
             <div
-              className={`absolute h-4 w-4 rounded-full border-[2.5px] border-white shadow-[0_1px_5px_rgba(0,0,0,0.35)] ${
+              className={`absolute h-4 w-4 rounded-full border-2 border-white shadow-sm ${
                 isSpoofing ? 'bg-[#1A73E8]' : 'bg-slate-600'
               }`}
             />
             {isLocked && (
               <div
                 title={t.locationLocked}
-                className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-amber-500 text-white shadow-sm"
+                className="absolute -top-2 -right-2 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-amber-500 text-white shadow-xs"
               >
                 <Lock className="h-2.5 w-2.5" />
               </div>
@@ -280,82 +291,124 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
       {/* Pick-on-map Banner */}
       {pickTarget !== 'none' && (
-        <div className="pointer-events-none fixed top-20 left-1/2 z-30 -translate-x-1/2 rounded-full bg-slate-900/90 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur-sm">
+        <div className="pointer-events-none fixed top-6 left-1/2 z-30 -translate-x-1/2 rounded-2xl bg-slate-900/90 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur-sm">
           {pickTarget === 'origin' ? t.pickingOrigin : t.pickingDest}
         </div>
       )}
 
-      {/* Bottom-Left: Google Maps-style Layers Card */}
-      <div
-        className={`fixed bottom-6 z-20 hidden transition-all duration-200 md:block ${
-          drawerOpen ? 'left-[404px]' : 'left-4'
-        }`}
-      >
-        {layersOpen && (
-          <div className="mb-2 flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_rgba(0,0,0,0.2)]">
-            {layerOptions.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  onChangeLayer(opt.id);
-                  setLayersOpen(false);
-                }}
-                className={`flex w-16 flex-col items-center gap-1 rounded-lg p-1.5 text-[11px] font-medium transition-colors ${
-                  mapLayer === opt.id
-                    ? 'bg-blue-50 text-[#1A73E8] ring-1 ring-[#1A73E8]'
-                    : 'text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <div
-                  className={`h-9 w-12 rounded border border-black/10 ${opt.previewBg}`}
-                />
-                <span className="truncate">{opt.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
+      {/* Floating White Status / Lock Toast right above Play Button */}
+      {activeToast && (
+        <div className="fixed bottom-24 left-1/2 z-30 flex max-w-[85vw] -translate-x-1/2 items-center gap-3 rounded-2xl bg-white/95 px-5 py-3 text-center text-xs font-medium text-slate-800 shadow-[0_6px_22px_rgba(0,0,0,0.18)] backdrop-blur-sm">
+          <span>{activeToast}</span>
+          {lockWarning && !locateError && (
+            <button
+              type="button"
+              onClick={onUnlockFromToast}
+              className="shrink-0 rounded-full bg-amber-500 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-600"
+            >
+              {t.unlockLocation}
+            </button>
+          )}
+        </div>
+      )}
 
+      {/* Bottom-Center Large Play / Pause Button */}
+      <div className="fixed bottom-4 left-1/2 z-20 -translate-x-1/2">
         <button
           type="button"
-          onClick={() => setLayersOpen((v) => !v)}
-          className="flex h-16 w-16 flex-col items-center justify-center gap-1 rounded-xl border-2 border-white bg-white/95 text-slate-700 shadow-[0_2px_8px_rgba(0,0,0,0.28)] transition-transform hover:scale-[1.02]"
+          onClick={onToggleSpoofing}
+          aria-label={isSpoofing ? t.stopSpoofing : t.startSpoofing}
+          title={isSpoofing ? t.stopSpoofing : t.startSpoofing}
+          className={`flex h-16 w-16 items-center justify-center rounded-full border-[3px] shadow-[0_6px_20px_rgba(0,0,0,0.28)] transition-all active:scale-95 ${
+            isSpoofing
+              ? 'border-[#0866FF] bg-white text-[#0866FF] ring-4 ring-[#0866FF]/20'
+              : 'border-slate-800 bg-slate-200/95 text-slate-800'
+          }`}
         >
-          <Layers className="h-5 w-5 text-slate-700" />
-          <span className="text-[11px] font-semibold">{t.layerDefault}</span>
+          {isSpoofing ? (
+            <Pause className="h-7 w-7 fill-[#0866FF]" />
+          ) : (
+            <Play className="ml-0.5 h-7 w-7 fill-slate-800" />
+          )}
         </button>
       </div>
 
-      {locateError && (
-        <div className="fixed bottom-20 left-1/2 z-40 w-[90%] max-w-sm -translate-x-1/2 rounded-xl bg-slate-900/95 px-4 py-2.5 text-center text-xs font-medium text-white shadow-lg">
-          {locateError}
-        </div>
-      )}
+      {/* Inner-Right Floating Action Column (Target Apps, Search/Route, Joystick, Settings Gear) */}
+      <div className="fixed right-[68px] bottom-4 z-20 flex flex-col items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onOpenTargetApps}
+          title={t.targetAppsTitle}
+          aria-label={t.targetAppsTitle}
+          className="flex h-11 w-11 items-center justify-center rounded-xl bg-white p-1.5 shadow-[0_3px_12px_rgba(0,0,0,0.24)] ring-1 ring-black/10 transition-transform active:scale-95"
+        >
+          <img src="/icon.svg" alt={t.targetAppsTitle} className="h-full w-full object-contain" />
+        </button>
 
-      {lockWarning && !locateError && (
-        <div className="fixed bottom-20 left-1/2 z-40 flex w-[92%] max-w-sm -translate-x-1/2 items-center justify-between gap-2 rounded-xl bg-slate-900/95 px-3.5 py-2.5 text-xs font-medium text-white shadow-lg">
-          <span>{lockWarning}</span>
-          <button
-            type="button"
-            onClick={onUnlockFromToast}
-            className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-600"
-          >
-            {t.unlockLocation}
-          </button>
-        </div>
-      )}
+        <button
+          type="button"
+          onClick={onOpenSearchRoute}
+          title={t.searchAndRouteTitle}
+          aria-label={t.searchAndRouteTitle}
+          className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#E11D48] bg-white text-slate-800 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95"
+        >
+          <Search className="h-5 w-5" />
+        </button>
 
-      {/* Bottom-Right: Google Maps-style Lock, Recenter, My Location, and Zoom Controls */}
-      <div className="fixed bottom-24 right-4 z-20 flex flex-col items-center gap-2.5 md:bottom-6">
+        <button
+          type="button"
+          onClick={onToggleJoystick}
+          title={t.joystickToggle}
+          aria-label={t.joystickToggle}
+          className={`flex h-11 w-11 items-center justify-center rounded-full border-2 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95 ${
+            joystickOpen
+              ? 'border-[#0866FF] bg-[#0866FF] text-white'
+              : 'border-[#F59E0B] bg-white text-slate-800'
+          }`}
+        >
+          <Gamepad2 className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          title={t.settingsTitle}
+          aria-label={t.settingsTitle}
+          className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-red-500/85 bg-slate-950 text-amber-400 shadow-[0_3px_12px_rgba(0,0,0,0.3)] transition-transform active:scale-95"
+        >
+          <Settings className="h-5 w-5" />
+        </button>
+      </div>
+
+      {/* Right-Edge Vertical Floating Action Column (Trash, Save, Lock, Heart, +, -, My Location) */}
+      <div className="fixed right-3 bottom-4 z-20 flex flex-col items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onClearPin}
+          title={t.stopSpoofing}
+          aria-label={t.stopSpoofing}
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#CE7A7A] text-white ring-2 ring-white/90 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95"
+        >
+          <Trash2 className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSaveModal}
+          title={t.inputCoordTitle}
+          aria-label={t.inputCoordTitle}
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#CE7A7A] text-white ring-2 ring-white/90 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95"
+        >
+          <Save className="h-5 w-5" />
+        </button>
+
         <button
           type="button"
           onClick={onToggleLock}
           title={isLocked ? t.unlockLocation : t.lockLocation}
           aria-label={isLocked ? t.unlockLocation : t.lockLocation}
-          className={`flex h-10 w-10 items-center justify-center rounded-full shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors ${
-            isLocked
-              ? 'bg-amber-500 text-white hover:bg-amber-600'
-              : 'bg-white text-slate-700 hover:bg-slate-50'
+          className={`flex h-11 w-11 items-center justify-center rounded-full ring-2 ring-white/90 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95 ${
+            isLocked ? 'bg-amber-500 text-white' : 'bg-[#A1A1AA] text-slate-900'
           }`}
         >
           {isLocked ? <Lock className="h-5 w-5" /> : <Unlock className="h-5 w-5" />}
@@ -363,12 +416,30 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
         <button
           type="button"
-          onClick={handleRecenterPin}
-          title={t.recenterPin}
-          aria-label={t.recenterPin}
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#1A73E8] shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors hover:bg-slate-50"
+          onClick={onOpenSavedList}
+          title={t.tabSaved}
+          aria-label={t.tabSaved}
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#A1A1AA] text-slate-900 ring-2 ring-white/90 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95"
         >
-          <Crosshair className="h-5 w-5" />
+          <Heart className="h-5 w-5 fill-slate-900" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleZoom(1)}
+          aria-label="Zoom in"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#7C83DB] text-white ring-2 ring-white/90 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95"
+        >
+          <Plus className="h-5 w-5 stroke-[2.5]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleZoom(-1)}
+          aria-label="Zoom out"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#7C83DB] text-white ring-2 ring-white/90 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95"
+        >
+          <Minus className="h-5 w-5 stroke-[2.5]" />
         </button>
 
         <button
@@ -377,34 +448,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           disabled={locating}
           title={t.myLocation}
           aria-label={t.myLocation}
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-700 shadow-[0_1px_5px_rgba(0,0,0,0.28)] transition-colors hover:bg-slate-50 disabled:opacity-75"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#CE7A7A] text-white ring-2 ring-white/90 shadow-[0_3px_12px_rgba(0,0,0,0.24)] transition-transform active:scale-95 disabled:opacity-75"
         >
           {locating ? (
-            <Loader2 className="h-5 w-5 animate-spin text-[#1A73E8]" />
+            <Loader2 className="h-5 w-5 animate-spin" />
           ) : (
             <LocateFixed className="h-5 w-5" />
           )}
         </button>
-
-        <div className="hidden flex-col overflow-hidden rounded-lg bg-white shadow-[0_1px_5px_rgba(0,0,0,0.28)] md:flex">
-          <button
-            type="button"
-            onClick={() => handleZoom(1)}
-            aria-label="Zoom in"
-            className="flex h-9 w-9 items-center justify-center text-slate-700 transition-colors hover:bg-slate-100"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
-          <div className="h-px w-full bg-slate-200" />
-          <button
-            type="button"
-            onClick={() => handleZoom(-1)}
-            aria-label="Zoom out"
-            className="flex h-9 w-9 items-center justify-center text-slate-700 transition-colors hover:bg-slate-100"
-          >
-            <Minus className="h-4 w-4" />
-          </button>
-        </div>
       </div>
     </div>
   );
