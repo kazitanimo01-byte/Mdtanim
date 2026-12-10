@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -254,6 +255,47 @@ class MainActivity : AppCompatActivity() {
                 put("root", RootHelper.hasRoot)
                 put("xposed", RootHelper.isXposedActive())
             }.toString()
+        }
+
+        @JavascriptInterface
+        fun getOverlayDiagnosticsJson(): String {
+            val (active, allowed, a11y) = RootHelper.getOverlayDiagnostics(packageName)
+            return JSONObject().apply {
+                put("active", JSONArray(active))
+                put("allowed", JSONArray(allowed))
+                put("accessibility", JSONArray(a11y))
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun fixObscuringOverlaysJson(csvPackages: String): String {
+            val (currentActive, currentAllowed, _) = RootHelper.getOverlayDiagnostics(packageName)
+            val requested = csvPackages.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            val merged = (requested + currentActive + currentAllowed).distinct()
+            val ok = RootHelper.disableOverlayForPackages(merged)
+            val (afterActive, afterAllowed, afterA11y) = RootHelper.getOverlayDiagnostics(packageName)
+            return JSONObject().apply {
+                put("ok", ok)
+                put("disabledCount", merged.size)
+                put("active", JSONArray(afterActive))
+                put("allowed", JSONArray(afterAllowed))
+                put("accessibility", JSONArray(afterA11y))
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun openAndroidSettings(kind: String) {
+            mainHandler.post {
+                try {
+                    val action = when (kind) {
+                        "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+                        "overlay" -> Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+                        else -> Settings.ACTION_SETTINGS
+                    }
+                    startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                }
+            }
         }
 
         @JavascriptInterface

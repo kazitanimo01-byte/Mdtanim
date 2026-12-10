@@ -103,4 +103,124 @@ object RootHelper {
         } catch (_: Exception) {
         }
     }
+
+    @Synchronized
+    fun getOverlayDiagnostics(ownPkg: String): Triple<List<String>, List<String>, List<String>> {
+        val activeOverlays = linkedSetOf<String>()
+        val allowedPackages = linkedSetOf<String>()
+        val accessibilityServices = linkedSetOf<String>()
+        val skip = setOf("android", "com.android.systemui", ownPkg, "org.lsposed.manager")
+
+        try {
+            val process = Runtime.getRuntime().exec("su")
+            val os = DataOutputStream(process.outputStream)
+            os.writeBytes("echo __APPOPS__\n")
+            os.writeBytes("cmd appops query-op SYSTEM_ALERT_WINDOW allow 2>/dev/null\n")
+            os.writeBytes("echo __A11Y__\n")
+            os.writeBytes("settings get secure enabled_accessibility_services 2>/dev/null\n")
+            os.writeBytes("echo __WINDOWS__\n")
+            os.writeBytes("dumpsys window windows 2>/dev/null | grep -E 'Window\\{|ty=|package=|mHasSurface=|isVisible=|mViewVisibility='\n")
+            os.writeBytes("exit\n")
+            os.flush()
+
+            val output = process.inputStream.bufferedReader().readText()
+            process.waitFor()
+
+            var section = ""
+            var currentPkg: String? = null
+            var isOverlayType = false
+            var isVisible = false
+
+            fun flushWindow() {
+                val pkg = currentPkg
+                if (isOverlayType && isVisible && pkg != null && !skip.contains(pkg)) {
+                    activeOverlays.add(pkg)
+                }
+            }
+
+            for (rawLine in output.lines()) {
+                val line = rawLine.trim()
+                when (line) {
+                    "__APPOPS__" -> { section = "appops"; continue }
+                    "__A11Y__" -> { section = "a11y"; continue }
+                    "__WINDOWS__" -> { section = "windows"; continue }
+                }
+
+                if (section == "appops") {
+                    val pkg = line.substringBefore(":").substringAfterLast(" ").trim()
+                    if (pkg.contains(".") && !pkg.contains("/") && !skip.contains(pkg)) {
+                        allowedPackages.add(pkg)
+                    }
+                } else if (section == "a11y") {
+                    if (line.isNotEmpty() && line != "null") {
+                        for (entry in line.split(":")) {
+                            val clean = entry.trim()
+                            if (clean.isNotEmpty() && clean != "null") {
+                                accessibilityServices.add(clean.substringBefore("/"))
+                            }
+                        }
+                    }
+                } else if (section == "windows") {
+                    if (line.startsWith("Window{")) {
+                        flushWindow()
+                        currentPkg = null
+                        isOverlayType = false
+                        isVisible = false
+                        val headerPkg = Regex("\\su\\d+\\s+([a-zA-Z0-9._]+)").find(line)
+                        if (headerPkg != null) {
+                            currentPkg = headerPkg.groupValues[1]
+                        }
+                    } else {
+                        val pkgMatch = Regex("package=([a-zA-Z0-9._]+)").find(line)
+                        if (pkgMatch != null) {
+                            currentPkg = pkgMatch.groupValues[1]
+                        }
+                        if (line.contains("ty=APPLICATION_OVERLAY") ||
+                            line.contains("ty=2038") ||
+                            line.contains("ty=ACCESSIBILITY_OVERLAY") ||
+                            line.contains("ty=2032") ||
+                            line.contains("ty=SYSTEM_ALERT") ||
+                            line.contains("ty=2003") ||
+                            line.contains("ty=SYSTEM_OVERLAY") ||
+                            line.contains("ty=2006") ||
+                            line.contains("ty=2010")
+                        ) {
+                            isOverlayType = true
+                        }
+                        if (line.contains("mHasSurface=true") ||
+                            line.contains("isVisible=true") ||
+                            line.contains("mViewVisibility=0x0")
+                        ) {
+                            isVisible = true
+                        }
+                    }
+                }
+            }
+            flushWindow()
+        } catch (_: Exception) {
+        }
+        return Triple(activeOverlays.toList(), allowedPackages.toList(), accessibilityServices.toList())
+    }
+
+    @Synchronized
+    fun disableOverlayForPackages(packages: List<String>): Boolean {
+        return try {
+            val process = Runtime.getRuntime().exec("su")
+            val os = DataOutputStream(process.outputStream)
+            os.writeBytes("settings put global block_untrusted_touches 0 2>/dev/null\n")
+            val pkgRegex = Regex("^[a-zA-Z0-9._]+$")
+            for (pkg in packages) {
+                val clean = pkg.trim()
+                if (pkgRegex.matches(clean) && clean != "com.android.systemui" && clean != "android" && clean != "org.lsposed.manager") {
+                    os.writeBytes("cmd appops set $clean SYSTEM_ALERT_WINDOW ignore 2>/dev/null\n")
+                    os.writeBytes("appops set $clean SYSTEM_ALERT_WINDOW ignore 2>/dev/null\n")
+                }
+            }
+            os.writeBytes("exit\n")
+            os.flush()
+            process.waitFor() == 0
+        } catch (_: Exception) {
+            false
+        }
+    }
 }
