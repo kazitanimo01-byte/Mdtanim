@@ -28,8 +28,108 @@ import {
 
 const DEFAULT_CENTER: LatLngLiteral = { lat: 23.8103, lng: 90.4125 };
 const SAVED_SPOTS_KEY = 'kazi_saved_spots_v1';
+const PRESETS_SEEDED_KEY = 'kazi_presets_v2_seeded';
 const TELEMETRY_KEY = 'kazi_telemetry_v1';
 const TARGET_APPS_KEY = 'kazi_target_apps_v1';
+
+const DEFAULT_SAVED_SPOTS: SavedSpot[] = [
+  {
+    id: 'preset-al-mira',
+    name: 'al mira',
+    address: '25.256829, 51.437408',
+    lat: 25.256829,
+    lng: 51.437408,
+    createdAt: new Date(2026, 11, 2, 20, 36, 4).getTime(),
+  },
+  {
+    id: 'preset-haddix',
+    name: 'haddix',
+    address: '25.265860, 51.430304',
+    lat: 25.26586,
+    lng: 51.430304,
+    createdAt: new Date(2026, 11, 3, 4, 59, 27).getTime(),
+  },
+  {
+    id: 'preset-pizza',
+    name: 'পিজ্জা',
+    address: '25.263073, 51.430309',
+    lat: 25.263073,
+    lng: 51.430309,
+    createdAt: new Date(2026, 11, 4, 1, 8, 51).getTime(),
+  },
+  {
+    id: 'preset-teatim',
+    name: 'teatim',
+    address: '25.263346, 51.430557',
+    lat: 25.263346,
+    lng: 51.430557,
+    createdAt: new Date(2026, 11, 4, 1, 20, 12).getTime(),
+  },
+  {
+    id: 'preset-mc-donals',
+    name: 'mc donals',
+    address: '25.2605439, 51.4301720',
+    lat: 25.2605439,
+    lng: 51.430172,
+    createdAt: new Date(2026, 11, 4, 1, 26, 25).getTime(),
+  },
+  {
+    id: 'preset-mc',
+    name: 'mc',
+    address: '25.2605443, 51.4301724',
+    lat: 25.2605443,
+    lng: 51.4301724,
+    createdAt: new Date(2026, 11, 4, 3, 49, 1).getTime(),
+  },
+  {
+    id: 'preset-birot',
+    name: 'birot',
+    address: '25.266748, 51.430423',
+    lat: 25.266748,
+    lng: 51.430423,
+    createdAt: new Date(2026, 11, 5, 5, 46, 52).getTime(),
+  },
+  {
+    id: 'preset-riyan-mc',
+    name: 'riyan mc',
+    address: '25.293229, 51.420212',
+    lat: 25.293229,
+    lng: 51.420212,
+    createdAt: new Date(2026, 11, 6, 1, 47, 1).getTime(),
+  },
+  {
+    id: 'preset-bani-hajar-mc',
+    name: 'bani hajar mc',
+    address: '25.319611, 51.407528',
+    lat: 25.319611,
+    lng: 51.407528,
+    createdAt: new Date(2026, 11, 6, 6, 15, 28).getTime(),
+  },
+  {
+    id: 'preset-karak-marmi',
+    name: 'karak marmi',
+    address: '25.254484, 51.430550',
+    lat: 25.254484,
+    lng: 51.43055,
+    createdAt: new Date(2026, 11, 7, 5, 43, 36).getTime(),
+  },
+  {
+    id: 'preset-cerifor',
+    name: 'cerifor',
+    address: '25.2597702, 51.4422181',
+    lat: 25.2597702,
+    lng: 51.4422181,
+    createdAt: new Date(2026, 11, 9, 3, 29, 48).getTime(),
+  },
+  {
+    id: 'preset-al-safir',
+    name: 'al safir',
+    address: '25.260868, 51.430358',
+    lat: 25.260868,
+    lng: 51.430358,
+    createdAt: new Date(2026, 11, 9, 5, 19, 16).getTime(),
+  },
+];
 
 const DEFAULT_TARGET_APPS: TargetAppEntry[] = [
   { packageName: 'com.google.android.apps.maps', label: 'Google Maps', selected: true },
@@ -56,11 +156,24 @@ const DEFAULT_TELEMETRY: SpoofTelemetry = {
 function loadSavedSpots(): SavedSpot[] {
   try {
     const raw = localStorage.getItem(SAVED_SPOTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const existing = raw ? (JSON.parse(raw) as SavedSpot[]) : [];
+    const safeExisting = Array.isArray(existing) ? existing : [];
+    const seeded = localStorage.getItem(PRESETS_SEEDED_KEY) === 'true';
+
+    if (!seeded) {
+      const existingIds = new Set(safeExisting.map((s) => s.id));
+      const merged = [
+        ...safeExisting,
+        ...DEFAULT_SAVED_SPOTS.filter((p) => !existingIds.has(p.id)),
+      ];
+      localStorage.setItem(PRESETS_SEEDED_KEY, 'true');
+      localStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(merged));
+      return merged;
+    }
+
+    return safeExisting;
   } catch {
-    return [];
+    return DEFAULT_SAVED_SPOTS;
   }
 }
 

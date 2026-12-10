@@ -20,6 +20,11 @@ function formatSpotDate(ts: number): string {
   )}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function formatCoord(val: number): string {
+  const rounded6 = Number(val.toFixed(6));
+  return Math.abs(val - rounded6) > 1e-8 ? val.toFixed(7) : val.toFixed(6);
+}
+
 export const SavedSpotsOverlay: React.FC<SavedSpotsOverlayProps> = ({
   open,
   spots,
@@ -148,13 +153,13 @@ export const SavedSpotsOverlay: React.FC<SavedSpotsOverlayProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-300">Latitude</span>
                   <span className="font-mono-tabular font-medium text-white">
-                    {spot.lat.toFixed(6)}
+                    {formatCoord(spot.lat)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-300">Longitude</span>
                   <span className="font-mono-tabular font-medium text-white">
-                    {spot.lng.toFixed(6)}
+                    {formatCoord(spot.lng)}
                   </span>
                 </div>
               </div>
