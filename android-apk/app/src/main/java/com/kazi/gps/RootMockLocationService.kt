@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationManager
+import android.location.provider.ProviderProperties
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -17,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import java.util.Locale
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import kotlin.random.Random
 
@@ -24,6 +26,7 @@ class RootMockLocationService : Service() {
     private lateinit var locationManager: LocationManager
     private var timer: Timer? = null
     private val rootExecutor = Executors.newSingleThreadExecutor()
+    private val activeProviders = CopyOnWriteArrayList<String>()
 
     @Volatile private var targetLat = 23.8103
     @Volatile private var targetLng = 90.4125
@@ -45,13 +48,22 @@ class RootMockLocationService : Service() {
     companion object {
         const val ACTION_TEMP_PAUSE = "com.kazi.gps.ACTION_TEMP_PAUSE"
         const val ACTION_TEMP_RESUME = "com.kazi.gps.ACTION_TEMP_RESUME"
+        const val ACTION_REFRESH_PROVIDERS = "com.kazi.gps.ACTION_REFRESH_PROVIDERS"
+
+        @Volatile
+        var providersActive: Boolean = false
+            private set
     }
 
-    private val targetProviders = listOf(
-        LocationManager.GPS_PROVIDER,
-        LocationManager.NETWORK_PROVIDER,
-        "fused"
-    )
+    private val targetProviders = buildList {
+        add(LocationManager.GPS_PROVIDER)
+        add(LocationManager.NETWORK_PROVIDER)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(LocationManager.FUSED_PROVIDER)
+        } else {
+            add("fused")
+        }
+    }
 
     private fun hasLocationPermission(): Boolean {
         val fine = ActivityCompat.checkSelfPermission(
@@ -75,7 +87,7 @@ class RootMockLocationService : Service() {
             return
         }
 
-        if (!createForegroundNotification("Initializing Root GPS...")) {
+        if (!createForegroundNotification("Starting Facebook Lite GPS...")) {
             stopSelf()
             return
         }
@@ -84,6 +96,7 @@ class RootMockLocationService : Service() {
             RootHelper.grantPrivilegedPermissionsSync(packageName)
             registerProviders()
             publishFixToGlobal(force = true)
+            refreshNotificationText()
         }
         startFixTimer(1000L)
     }
@@ -107,11 +120,23 @@ class RootMockLocationService : Service() {
                 rootExecutor.execute {
                     if (spoofActive) {
                         if (!providersReady) {
-                            RootHelper.grantPrivilegedPermissionsSync(packageName)
                             registerProviders()
                         }
                         injectNow()
                     }
+                    refreshNotificationText()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_REFRESH_PROVIDERS -> {
+                rootExecutor.execute {
+                    if (spoofActive && !tempPausedForRealFix) {
+                        if (!providersReady) {
+                            registerProviders()
+                        }
+                        injectNow()
+                    }
+                    refreshNotificationText()
                 }
                 return START_NOT_STICKY
             }
@@ -151,7 +176,9 @@ class RootMockLocationService : Service() {
             )
             if (spoofActive && !tempPausedForRealFix) {
                 if (!providersReady) {
-                    RootHelper.grantPrivilegedPermissionsSync(packageName)
+                    if (RootHelper.hasRoot) {
+                        RootHelper.grantPrivilegedPermissionsSync(packageName)
+                    }
                     registerProviders()
                 }
                 injectNow()
@@ -159,18 +186,26 @@ class RootMockLocationService : Service() {
                 unregisterProviders()
             }
             publishFixToGlobal(force = false)
+            refreshNotificationText()
         }
 
+        refreshNotificationText()
+        return START_NOT_STICKY
+    }
+
+    private fun refreshNotificationText() {
         val statusText = when {
             !spoofActive -> "Paused"
+            !providersReady && !RootHelper.hasRoot && !RootHelper.isXposedActive() ->
+                "Select Facebook Lite in Developer Options → Mock Location"
             spoofLocked -> String.format(Locale.US, "Locked: %.5f, %.5f", targetLat, targetLng)
             else -> String.format(Locale.US, "Active: %.5f, %.5f", targetLat, targetLng)
         }
         updateNotification(statusText)
-        return START_NOT_STICKY
     }
 
     private fun publishFixToGlobal(force: Boolean) {
+        if (!RootHelper.hasRoot) return
         val now = SystemClock.elapsedRealtime()
         val stateChanged = (lastGlobalActive != spoofActive) || (lastGlobalTargets != targetAppsCsv)
         if (!force && !stateChanged && now - lastGlobalPushMs < 750L) {
@@ -233,33 +268,51 @@ class RootMockLocationService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun registerProviders() {
-        var anyOk = false
+        val registered = mutableListOf<String>()
         for (provider in targetProviders) {
             try {
                 try {
                     locationManager.removeTestProvider(provider)
                 } catch (_: Exception) {}
-                locationManager.addTestProvider(
-                    provider,
-                    false, false, false, false, true, true, true, 1, 2
-                )
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val props = ProviderProperties.Builder()
+                        .setHasAltitudeSupport(true)
+                        .setHasSpeedSupport(true)
+                        .setHasBearingSupport(true)
+                        .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
+                        .setAccuracy(ProviderProperties.ACCURACY_FINE)
+                        .build()
+                    locationManager.addTestProvider(provider, props)
+                } else {
+                    locationManager.addTestProvider(
+                        provider,
+                        false, false, false, false, true, true, true, 1, 2
+                    )
+                }
                 locationManager.setTestProviderEnabled(provider, true)
-                anyOk = true
+                registered.add(provider)
             } catch (_: Exception) {
             }
         }
-        providersReady = anyOk
+        activeProviders.clear()
+        activeProviders.addAll(registered)
+        providersReady = registered.isNotEmpty()
+        providersActive = providersReady
     }
 
     private fun unregisterProviders() {
-        if (!providersReady) return
-        for (provider in targetProviders) {
+        val snapshot = activeProviders.toList()
+        for (provider in snapshot.ifEmpty { targetProviders }) {
             try {
                 locationManager.removeTestProvider(provider)
             } catch (_: Exception) {}
         }
+        activeProviders.clear()
         providersReady = false
+        providersActive = false
     }
 
     private fun buildMockLocation(provider: String): Location {
@@ -276,6 +329,7 @@ class RootMockLocationService : Service() {
             time = System.currentTimeMillis()
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                verticalAccuracyMeters = 2.0f
                 bearingAccuracyDegrees = 2.0f
                 speedAccuracyMetersPerSecond = 0.5f
             }
@@ -284,7 +338,7 @@ class RootMockLocationService : Service() {
 
     private fun injectNow() {
         if (!spoofActive || tempPausedForRealFix || !providersReady) return
-        for (provider in targetProviders) {
+        for (provider in activeProviders) {
             try {
                 locationManager.setTestProviderLocation(provider, buildMockLocation(provider))
             } catch (_: Exception) {

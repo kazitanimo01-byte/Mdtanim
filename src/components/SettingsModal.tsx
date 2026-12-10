@@ -26,6 +26,8 @@ interface SettingsModalProps {
   onToggleLang: () => void;
   rootStatus: 'unknown' | 'granted' | 'missing';
   xposedStatus: 'unknown' | 'active' | 'inactive';
+  mockLocationStatus: 'unknown' | 'ready' | 'missing';
+  onRecheckStatus: () => void;
   onOpenTargetApps: () => void;
   onClose: () => void;
 }
@@ -42,12 +44,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleLang,
   rootStatus,
   xposedStatus,
+  mockLocationStatus,
+  onRecheckStatus,
   onOpenTargetApps,
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
 
   if (!open) return null;
+
+  const nativeBridge = (
+    window as unknown as {
+      KaziNative?: { openAndroidSettings?: (kind: string) => void };
+    }
+  ).KaziNative;
+  const isNoRootPhone = rootStatus === 'missing' && xposedStatus !== 'active';
 
   const coordString = `${telemetry.position.lat.toFixed(6)}, ${telemetry.position.lng.toFixed(6)}`;
 
@@ -233,15 +244,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
           </button>
 
-          {rootStatus !== 'unknown' && (
-            <div
-              className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
-                rootStatus === 'granted'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : 'border-amber-200 bg-amber-50 text-amber-900'
-              }`}
-            >
-              {rootStatus === 'granted' ? t.rootGrantedStatus : t.rootMissingStatus}
+          {isNoRootPhone && (
+            <div className="space-y-2">
+              {mockLocationStatus === 'ready' ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+                  {t.noRootReadyStatus}
+                </div>
+              ) : (
+                <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-slate-800">
+                  <div className="font-bold text-[#0866FF]">{t.noRootSetupTitle}</div>
+                  <p className="text-[11px] leading-relaxed text-slate-700">{t.noRootStep2}</p>
+                  <div className="flex items-center gap-2">
+                    {typeof nativeBridge?.openAndroidSettings === 'function' && (
+                      <button
+                        type="button"
+                        onClick={() => nativeBridge.openAndroidSettings?.('developer')}
+                        className="h-9 flex-1 rounded-lg bg-[#0866FF] px-3 text-[11px] font-semibold text-white"
+                      >
+                        {t.openDeveloperOptionsBtn}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onRecheckStatus}
+                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-700"
+                    >
+                      {t.recheckStatusBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {rootStatus === 'granted' && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+              {t.rootGrantedStatus}
             </div>
           )}
 
@@ -250,7 +288,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {t.xposedActiveStatus}
             </div>
           )}
-          {xposedStatus === 'inactive' && (
+          {xposedStatus === 'inactive' && !isNoRootPhone && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-900">
               {t.xposedMissingStatus}
             </div>

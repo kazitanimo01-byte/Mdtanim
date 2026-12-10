@@ -1,7 +1,10 @@
 package com.kazi.gps
 
 import android.annotation.SuppressLint
+import android.app.AppOpsManager
 import android.content.Context
+import android.os.Build
+import android.os.Process
 import java.io.DataOutputStream
 
 object RootHelper {
@@ -9,12 +12,41 @@ object RootHelper {
     var hasRoot: Boolean = false
         private set
 
+    @Volatile
+    private var rootCheckedOnce: Boolean = false
+
     // Hooked by KaziXposedModule inside com.kazi.gps to return true when LSPosed is active
     @JvmStatic
     fun isXposedActive(): Boolean = false
 
+    fun isMockLocationAppSelected(context: Context): Boolean {
+        return try {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_MOCK_LOCATION,
+                    Process.myUid(),
+                    context.packageName
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_MOCK_LOCATION,
+                    Process.myUid(),
+                    context.packageName
+                )
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     @Synchronized
-    fun grantPrivilegedPermissionsSync(packageName: String): Boolean {
+    fun grantPrivilegedPermissionsSync(packageName: String, forceRetry: Boolean = false): Boolean {
+        if (rootCheckedOnce && !hasRoot && !forceRetry) {
+            return false
+        }
         return try {
             val process = Runtime.getRuntime().exec("su")
             val os = DataOutputStream(process.outputStream)
@@ -29,9 +61,11 @@ object RootHelper {
             os.flush()
             val exitCode = process.waitFor()
             hasRoot = (exitCode == 0)
+            rootCheckedOnce = true
             hasRoot
         } catch (_: Exception) {
             hasRoot = false
+            rootCheckedOnce = true
             false
         }
     }
@@ -91,6 +125,7 @@ object RootHelper {
 
     @Synchronized
     fun publishGlobalFix(payload: String, targetAppsCsv: String = "") {
+        if (!hasRoot) return
         try {
             val process = Runtime.getRuntime().exec("su")
             val os = DataOutputStream(process.outputStream)

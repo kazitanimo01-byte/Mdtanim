@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, RotateCcw, ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
+import { ArrowLeft, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Smartphone, Wrench } from 'lucide-react';
 import type { TargetAppEntry, TargetAppMode } from '../types/location';
 
 interface OverlayDiagnostics {
@@ -19,6 +19,8 @@ interface TargetAppsModalProps {
   t: Record<string, string>;
   rootStatus: 'unknown' | 'granted' | 'missing';
   xposedStatus: 'unknown' | 'active' | 'inactive';
+  mockLocationStatus: 'unknown' | 'ready' | 'missing';
+  onRecheckStatus: () => void;
   targetMode: TargetAppMode;
   onChangeTargetMode: (mode: TargetAppMode) => void;
   targetApps: TargetAppEntry[];
@@ -33,6 +35,8 @@ export const TargetAppsModal: React.FC<TargetAppsModalProps> = ({
   t,
   rootStatus,
   xposedStatus,
+  mockLocationStatus,
+  onRecheckStatus,
   targetMode,
   onChangeTargetMode,
   targetApps,
@@ -50,6 +54,7 @@ export const TargetAppsModal: React.FC<TargetAppsModalProps> = ({
 
   const nativeBridge = (window as unknown as { KaziNative?: KaziOverlayBridge }).KaziNative;
   const hasOverlayFixer = typeof nativeBridge?.getOverlayDiagnosticsJson === 'function';
+  const isNoRootPhone = rootStatus === 'missing' && xposedStatus !== 'active';
 
   const handleScanOverlays = () => {
     setFixMessage(null);
@@ -126,6 +131,54 @@ export const TargetAppsModal: React.FC<TargetAppsModalProps> = ({
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* No-Root Developer Options Mock Location Status & Setup */}
+        {isNoRootPhone && (
+          <div className="space-y-2.5">
+            {mockLocationStatus === 'ready' ? (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>{t.noRootReadyStatus}</span>
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-3 text-xs text-slate-800">
+                <div className="flex items-center gap-2 font-bold text-[#0866FF]">
+                  <Smartphone className="h-4 w-4 shrink-0" />
+                  <span>{t.noRootSetupTitle}</span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-slate-700">
+                  {t.noRootSetupDesc}
+                </p>
+                <div className="space-y-1 rounded-lg bg-white/90 p-2.5 text-[11px] leading-relaxed text-slate-700">
+                  <div>{t.noRootStep1}</div>
+                  <div>{t.noRootStep2}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {typeof nativeBridge?.openAndroidSettings === 'function' && (
+                    <button
+                      type="button"
+                      onClick={() => nativeBridge.openAndroidSettings?.('developer')}
+                      className="h-9 flex-1 rounded-lg bg-[#0866FF] px-3 text-[11px] font-semibold text-white hover:bg-blue-700"
+                    >
+                      {t.openDeveloperOptionsBtn}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onRecheckStatus}
+                    className="flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>{t.recheckStatusBtn}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
+              {t.noRootTargetNote}
+            </div>
+          </div>
+        )}
+
         {/* Root & LSPosed Bridge Status */}
         <div className="space-y-2">
           {xposedStatus === 'active' && (
@@ -134,7 +187,7 @@ export const TargetAppsModal: React.FC<TargetAppsModalProps> = ({
               <span>{t.xposedActiveStatus}</span>
             </div>
           )}
-          {xposedStatus === 'inactive' && (
+          {xposedStatus === 'inactive' && !isNoRootPhone && (
             <div className="space-y-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs text-red-950">
               <div className="flex items-start gap-2 font-medium">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
@@ -196,18 +249,10 @@ export const TargetAppsModal: React.FC<TargetAppsModalProps> = ({
               )}
             </div>
           )}
-          {rootStatus !== 'unknown' && (
-            <div
-              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
-                rootStatus === 'granted'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : 'border-amber-200 bg-amber-50 text-amber-900'
-              }`}
-            >
+          {rootStatus === 'granted' && (
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
               <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>
-                {rootStatus === 'granted' ? t.rootGrantedStatus : t.rootMissingStatus}
-              </span>
+              <span>{t.rootGrantedStatus}</span>
             </div>
           )}
         </div>

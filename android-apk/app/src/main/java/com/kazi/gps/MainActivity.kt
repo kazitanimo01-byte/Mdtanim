@@ -111,7 +111,17 @@ class MainActivity : AppCompatActivity() {
         val pending = pendingServiceExtras
         if (pending != null && hasLocationPermission()) {
             startSpoofServiceSafely(pending)
+        } else if (hasLocationPermission()) {
+            sendServiceAction(RootMockLocationService.ACTION_REFRESH_PROVIDERS)
         }
+        webView.postDelayed({
+            try {
+                if (!isFinishing && !isDestroyed) {
+                    webView.evaluateJavascript("window.__kaziOnResume && window.__kaziOnResume();", null)
+                }
+            } catch (_: Exception) {
+            }
+        }, 250L)
     }
 
     override fun onPause() {
@@ -254,6 +264,8 @@ class MainActivity : AppCompatActivity() {
             return JSONObject().apply {
                 put("root", RootHelper.hasRoot)
                 put("xposed", RootHelper.isXposedActive())
+                put("mockAppSelected", RootHelper.isMockLocationAppSelected(applicationContext))
+                put("providersReady", RootMockLocationService.providersActive)
             }.toString()
         }
 
@@ -288,12 +300,22 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 try {
                     val action = when (kind) {
-                        "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+                        "developer" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
                         "overlay" -> Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+                        "device" -> Settings.ACTION_DEVICE_INFO_SETTINGS
                         else -> Settings.ACTION_SETTINGS
                     }
                     startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } catch (_: Exception) {
+                    if (kind == "developer") {
+                        try {
+                            startActivity(
+                                Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
             }
         }

@@ -244,6 +244,7 @@ const Workspace: React.FC = () => {
   const [lockWarning, setLockWarning] = useState<string | null>(null);
   const [rootStatus, setRootStatus] = useState<'unknown' | 'granted' | 'missing'>('unknown');
   const [xposedStatus, setXposedStatus] = useState<'unknown' | 'active' | 'inactive'>('unknown');
+  const [mockLocationStatus, setMockLocationStatus] = useState<'unknown' | 'ready' | 'missing'>('unknown');
 
   const initialTargets = loadTargetConfig();
   const [targetMode, setTargetMode] = useState<TargetAppMode>(initialTargets.mode);
@@ -351,6 +352,54 @@ const Workspace: React.FC = () => {
     reloadPhoneApps();
   }, [reloadPhoneApps]);
 
+  const refreshBridgeDiagnostics = useCallback(() => {
+    const bridge = (
+      window as unknown as {
+        KaziNative?: {
+          getRootStatusJson?: () => string;
+          getBridgeDiagnosticsJson?: () => string;
+        };
+      }
+    ).KaziNative;
+
+    if (bridge?.getBridgeDiagnosticsJson) {
+      try {
+        const diag = JSON.parse(bridge.getBridgeDiagnosticsJson()) as {
+          root?: boolean;
+          xposed?: boolean;
+          mockAppSelected?: boolean;
+          providersReady?: boolean;
+        };
+        setRootStatus(diag.root ? 'granted' : 'missing');
+        setXposedStatus(diag.xposed ? 'active' : 'inactive');
+        setMockLocationStatus(
+          diag.mockAppSelected || diag.providersReady ? 'ready' : 'missing'
+        );
+        return;
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (bridge?.getRootStatusJson) {
+      try {
+        const res = bridge.getRootStatusJson();
+        if (res === 'granted') setRootStatus('granted');
+        else if (res === 'denied') setRootStatus('missing');
+      } catch {
+        // Ignore
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const win = window as unknown as { __kaziOnResume?: () => void };
+    win.__kaziOnResume = refreshBridgeDiagnostics;
+    return () => {
+      win.__kaziOnResume = undefined;
+    };
+  }, [refreshBridgeDiagnostics]);
+
   // Sync coordinates & target apps to Android APK RootMockLocationService / Xposed
   useEffect(() => {
     const bridge = (
@@ -368,8 +417,6 @@ const Workspace: React.FC = () => {
             locked?: boolean,
             targetAppsCsv?: string
           ) => void;
-          getRootStatusJson?: () => string;
-          getBridgeDiagnosticsJson?: () => string;
         };
       }
     ).KaziNative;
@@ -397,27 +444,8 @@ const Workspace: React.FC = () => {
       );
     }
 
-    if (bridge?.getBridgeDiagnosticsJson) {
-      try {
-        const diag = JSON.parse(bridge.getBridgeDiagnosticsJson()) as {
-          root?: boolean;
-          xposed?: boolean;
-        };
-        setRootStatus(diag.root ? 'granted' : 'missing');
-        setXposedStatus(diag.xposed ? 'active' : 'inactive');
-      } catch {
-        // Ignore
-      }
-    } else if (bridge?.getRootStatusJson) {
-      try {
-        const res = bridge.getRootStatusJson();
-        if (res === 'granted') setRootStatus('granted');
-        else if (res === 'denied') setRootStatus('missing');
-      } catch {
-        // Ignore
-      }
-    }
-  }, [telemetry, targetMode, targetApps]);
+    refreshBridgeDiagnostics();
+  }, [telemetry, targetMode, targetApps, refreshBridgeDiagnostics]);
 
   // Subtle natural GPS jitter when stationary and unlocked
   const [jitterOffset, setJitterOffset] = useState<LatLngLiteral>({ lat: 0, lng: 0 });
@@ -648,7 +676,16 @@ const Workspace: React.FC = () => {
         onToggleSpoofing={() => {
           setTelemetry((prev) => {
             const next = !prev.isSpoofing;
-            showToast(next ? t.spoofActive : t.spoofPaused);
+            if (
+              next &&
+              rootStatus === 'missing' &&
+              xposedStatus !== 'active' &&
+              mockLocationStatus === 'missing'
+            ) {
+              showToast(t.noRootPlayNotice);
+            } else {
+              showToast(next ? t.spoofActive : t.spoofPaused);
+            }
             return { ...prev, isSpoofing: next };
           });
         }}
@@ -712,6 +749,8 @@ const Workspace: React.FC = () => {
         t={t}
         rootStatus={rootStatus}
         xposedStatus={xposedStatus}
+        mockLocationStatus={mockLocationStatus}
+        onRecheckStatus={refreshBridgeDiagnostics}
         targetMode={targetMode}
         onChangeTargetMode={setTargetMode}
         targetApps={targetApps}
@@ -794,6 +833,8 @@ const Workspace: React.FC = () => {
         onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
         rootStatus={rootStatus}
         xposedStatus={xposedStatus}
+        mockLocationStatus={mockLocationStatus}
+        onRecheckStatus={refreshBridgeDiagnostics}
         onOpenTargetApps={() => setTargetAppsOpen(true)}
         onClose={() => setSettingsOpen(false)}
       />
