@@ -173,6 +173,21 @@ export const TargetAppsModal: React.FC<TargetAppsModalProps> = ({
                 </div>
               </div>
             )}
+            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-3 text-xs text-slate-800">
+              <div className="flex items-center gap-2 font-bold text-emerald-900">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>{t.noRootAntiDetectTitle}</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-700">
+                {t.noRootAntiDetectDesc}
+              </p>
+              <div className="space-y-1 rounded-lg bg-white/95 p-2.5 text-[11px] leading-relaxed text-slate-700">
+                <div>{t.noRootAntiDetectStep1}</div>
+                <div>{t.noRootAntiDetectStep2}</div>
+                <div>{t.noRootAntiDetectStep3}</div>
+              </div>
+            </div>
+
             <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
               {t.noRootTargetNote}
             </div>

@@ -60,5 +60,11 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <provider
+            android:name=".FixProvider"
+            android:authorities="com.kazi.gps.provider"
+            android:exported="true"
+            android:multiprocess="false" />
     </application>
 </manifest>

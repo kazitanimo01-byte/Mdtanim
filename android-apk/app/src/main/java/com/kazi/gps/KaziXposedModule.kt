@@ -4,7 +4,9 @@ import android.app.AndroidAppHelper
 import android.content.ContentResolver
 import android.content.Context
 import android.location.Location
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import de.robv.android.xposed.IXposedHookLoadPackage
@@ -14,7 +16,12 @@ import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.lang.reflect.Modifier
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
@@ -39,6 +46,9 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
     private var cachedTargets: Set<String> = emptySet()
     @Volatile
     private var lastFetchMs: Long = 0L
+    @Volatile
+    private var lastTcpFetchMs: Long = 0L
+    private val tcpFetchInFlight = AtomicBoolean(false)
 
     override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam?) {
         try {
@@ -61,12 +71,60 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
         }
     }
 
+    private fun parseTargetSet(targetRaw: String?): Set<String> {
+        val clean = targetRaw?.trim() ?: ""
+        if (clean.isEmpty() || clean == "*") return emptySet()
+        return clean.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    private fun fetchViaLocalTcpAsync() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTcpFetchMs < 200L) return
+        if (!tcpFetchInFlight.compareAndSet(false, true)) return
+        lastTcpFetchMs = now
+
+        Thread({
+            try {
+                Socket().use { sock ->
+                    sock.connect(InetSocketAddress("127.0.0.1", 47832), 250)
+                    sock.soTimeout = 250
+                    val line = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8)).readLine()
+                    if (!line.isNullOrBlank()) {
+                        val pipeSplit = line.split("|", limit = 2)
+                        val parts = pipeSplit[0].split(",")
+                        if (parts.size >= 8) {
+                            val targets = if (pipeSplit.size >= 2) parseTargetSet(pipeSplit[1]) else emptySet()
+                            cachedTargets = targets
+                            cachedFix = FixData(
+                                lat = parts[0].toDouble(),
+                                lng = parts[1].toDouble(),
+                                accuracy = parts[2].toFloat(),
+                                altitude = parts[3].toDouble(),
+                                speed = parts[4].toFloat(),
+                                bearing = parts[5].toFloat(),
+                                jitter = parts[6].toBoolean(),
+                                active = parts[7].toBoolean(),
+                                locked = if (parts.size >= 9) parts[8].toBoolean() else false
+                            )
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                tcpFetchInFlight.set(false)
+            }
+        }, "kazi-tcp-poll").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     private fun refreshStateIfNeeded() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastFetchMs < 150L) return
         lastFetchMs = now
 
-        // 1. Primary: XSharedPreferences (works instantly without su)
+        // 1. Primary (Root LSPosed): XSharedPreferences
         try {
             val prefs = xPrefs ?: XSharedPreferences("com.kazi.gps", "kazi_prefs").also {
                 it.makeWorldReadable()
@@ -79,12 +137,7 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
             val latStr = prefs.getString("lat", null)
             val lngStr = prefs.getString("lng", null)
             if (!latStr.isNullOrBlank() && !lngStr.isNullOrBlank()) {
-                val targetRaw = prefs.getString("target_apps", "")?.trim() ?: ""
-                cachedTargets = if (targetRaw.isEmpty() || targetRaw == "*") {
-                    emptySet()
-                } else {
-                    targetRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                }
+                cachedTargets = parseTargetSet(prefs.getString("target_apps", ""))
                 cachedFix = FixData(
                     lat = latStr.toDouble(),
                     lng = lngStr.toDouble(),
@@ -101,16 +154,43 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
         } catch (_: Throwable) {
         }
 
-        // 2. Fallback: Settings.Global written by su
+        // 2. Primary (No-Root LSPatch): Exported FixProvider ContentProvider
+        try {
+            val cr = resolveContentResolver()
+            if (cr != null) {
+                cr.query(Uri.parse("content://com.kazi.gps.provider/fix"), null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val latStr = c.getString(c.getColumnIndexOrThrow("lat"))
+                        val lngStr = c.getString(c.getColumnIndexOrThrow("lng"))
+                        if (!latStr.isNullOrBlank() && !lngStr.isNullOrBlank()) {
+                            val tempPaused = c.getInt(c.getColumnIndexOrThrow("temp_paused")) == 1
+                            cachedTargets = parseTargetSet(c.getString(c.getColumnIndexOrThrow("target_apps")))
+                            cachedFix = FixData(
+                                lat = latStr.toDouble(),
+                                lng = lngStr.toDouble(),
+                                accuracy = c.getFloat(c.getColumnIndexOrThrow("accuracy")),
+                                altitude = c.getString(c.getColumnIndexOrThrow("altitude"))?.toDoubleOrNull() ?: 14.0,
+                                speed = c.getFloat(c.getColumnIndexOrThrow("speed")),
+                                bearing = c.getFloat(c.getColumnIndexOrThrow("bearing")),
+                                jitter = c.getInt(c.getColumnIndexOrThrow("jitter")) == 1,
+                                active = (c.getInt(c.getColumnIndexOrThrow("active")) == 1) && !tempPaused,
+                                locked = c.getInt(c.getColumnIndexOrThrow("locked")) == 1
+                            )
+                            return
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        // 3. Universal No-Root LSPatch fallback: Local TCP bridge (127.0.0.1:47832)
+        fetchViaLocalTcpAsync()
+
+        // 4. Root Fallback: Settings.Global written by su
         try {
             val cr = resolveContentResolver() ?: return
-            val targetRaw = Settings.Global.getString(cr, "kazi_target_apps")?.trim() ?: ""
-            cachedTargets = if (targetRaw.isEmpty() || targetRaw == "*") {
-                emptySet()
-            } else {
-                targetRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            }
-
+            cachedTargets = parseTargetSet(Settings.Global.getString(cr, "kazi_target_apps"))
             val raw = Settings.Global.getString(cr, "kazi_gps_fix") ?: return
             val parts = raw.split(",")
             if (parts.size < 8) return
@@ -398,33 +478,57 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
         }
 
         try {
-            XposedHelpers.findAndHookMethod(
-                Settings.Secure::class.java,
-                "getString",
-                ContentResolver::class.java,
-                String::class.java,
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (param.args[1] == "mock_location") {
-                            param.result = "0"
+            val hiddenSettingKeys = setOf(
+                "mock_location",
+                "mock_location_app",
+                "development_settings_enabled",
+                "adb_enabled"
+            )
+            for (settingsClass in listOf(Settings.Secure::class.java, Settings.Global::class.java)) {
+                XposedHelpers.findAndHookMethod(
+                    settingsClass,
+                    "getString",
+                    ContentResolver::class.java,
+                    String::class.java,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val key = param.args.getOrNull(1) as? String ?: return
+                            if (hiddenSettingKeys.contains(key)) {
+                                param.result = if (key == "mock_location_app") "" else "0"
+                            }
                         }
                     }
-                }
-            )
-            XposedHelpers.findAndHookMethod(
-                Settings.Secure::class.java,
-                "getInt",
-                ContentResolver::class.java,
-                String::class.java,
-                Int::class.javaPrimitiveType,
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (param.args[1] == "mock_location") {
-                            param.result = 0
+                )
+                XposedHelpers.findAndHookMethod(
+                    settingsClass,
+                    "getInt",
+                    ContentResolver::class.java,
+                    String::class.java,
+                    Int::class.javaPrimitiveType,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val key = param.args.getOrNull(1) as? String ?: return
+                            if (hiddenSettingKeys.contains(key)) {
+                                param.result = 0
+                            }
                         }
                     }
-                }
-            )
+                )
+                XposedHelpers.findAndHookMethod(
+                    settingsClass,
+                    "getInt",
+                    ContentResolver::class.java,
+                    String::class.java,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val key = param.args.getOrNull(1) as? String ?: return
+                            if (hiddenSettingKeys.contains(key)) {
+                                param.result = 0
+                            }
+                        }
+                    }
+                )
+            }
         } catch (_: Throwable) {}
 
         // 2. Override Location getters directly inside target apps & Google Play Services
@@ -451,10 +555,20 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
                         param.result = fix.altitude
                     }
                 })
+                XposedHelpers.findAndHookMethod(locClass, "hasAltitude", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix(pkg) != null) param.result = true
+                    }
+                })
                 XposedHelpers.findAndHookMethod(locClass, "getAccuracy", object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val fix = getActiveFix(pkg) ?: return
                         param.result = fix.accuracy
+                    }
+                })
+                XposedHelpers.findAndHookMethod(locClass, "hasAccuracy", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (getActiveFix(pkg) != null) param.result = true
                     }
                 })
                 XposedHelpers.findAndHookMethod(locClass, "getBearing", object : XC_MethodHook() {
@@ -477,6 +591,16 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
                 XposedHelpers.findAndHookMethod(locClass, "hasBearing", object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (getActiveFix(pkg) != null) param.result = true
+                    }
+                })
+                XposedHelpers.findAndHookMethod(locClass, "getExtras", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val extras = param.result as? Bundle ?: return
+                        if (extras.containsKey("mockLocation")) {
+                            val clean = Bundle(extras)
+                            clean.remove("mockLocation")
+                            param.result = clean
+                        }
                     }
                 })
             }

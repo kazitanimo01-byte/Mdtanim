@@ -15,6 +15,10 @@ import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import java.io.BufferedWriter
+import java.io.OutputStreamWriter
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.Locale
 import java.util.Timer
 import java.util.TimerTask
@@ -49,11 +53,17 @@ class RootMockLocationService : Service() {
         const val ACTION_TEMP_PAUSE = "com.kazi.gps.ACTION_TEMP_PAUSE"
         const val ACTION_TEMP_RESUME = "com.kazi.gps.ACTION_TEMP_RESUME"
         const val ACTION_REFRESH_PROVIDERS = "com.kazi.gps.ACTION_REFRESH_PROVIDERS"
+        const val LOCAL_BRIDGE_PORT = 47832
 
         @Volatile
         var providersActive: Boolean = false
             private set
     }
+
+    @Volatile
+    private var localBridgeSocket: ServerSocket? = null
+    @Volatile
+    private var bridgeRunning: Boolean = false
 
     private val targetProviders = buildList {
         add(LocationManager.GPS_PROVIDER)
@@ -92,6 +102,7 @@ class RootMockLocationService : Service() {
             return
         }
 
+        startLocalBridgeServer()
         rootExecutor.execute {
             RootHelper.grantPrivilegedPermissionsSync(packageName)
             registerProviders()
@@ -99,6 +110,49 @@ class RootMockLocationService : Service() {
             refreshNotificationText()
         }
         startFixTimer(1000L)
+    }
+
+    private fun startLocalBridgeServer() {
+        if (bridgeRunning) return
+        bridgeRunning = true
+        Thread({
+            try {
+                val server = ServerSocket(LOCAL_BRIDGE_PORT, 16, InetAddress.getByName("127.0.0.1"))
+                localBridgeSocket = server
+                while (bridgeRunning && !server.isClosed) {
+                    try {
+                        val client = server.accept()
+                        client.soTimeout = 500
+                        val activeNow = spoofActive && !tempPausedForRealFix
+                        val safeTargets = targetAppsCsv.replace("\n", "").replace("|", "").trim()
+                        val line = String.format(
+                            Locale.US,
+                            "%.6f,%.6f,%.1f,%.1f,%.2f,%.1f,%s,%s,%s|%s\n",
+                            targetLat,
+                            targetLng,
+                            targetAccuracy,
+                            targetAltitude,
+                            targetSpeed,
+                            targetBearing,
+                            jitterEnabled.toString(),
+                            activeNow.toString(),
+                            spoofLocked.toString(),
+                            safeTargets
+                        )
+                        BufferedWriter(OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8)).use { w ->
+                            w.write(line)
+                            w.flush()
+                        }
+                        client.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }, "kazi-local-bridge").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -359,6 +413,11 @@ class RootMockLocationService : Service() {
     }
 
     override fun onDestroy() {
+        bridgeRunning = false
+        try {
+            localBridgeSocket?.close()
+        } catch (_: Exception) {}
+        localBridgeSocket = null
         RootHelper.setTempPaused(applicationContext, false)
         timer?.cancel()
         unregisterProviders()
