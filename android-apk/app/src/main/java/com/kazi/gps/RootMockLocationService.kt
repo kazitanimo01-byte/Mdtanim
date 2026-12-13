@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import java.io.BufferedWriter
 import java.io.OutputStreamWriter
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.Locale
 import java.util.Timer
@@ -53,6 +54,7 @@ class RootMockLocationService : Service() {
         const val ACTION_TEMP_PAUSE = "com.kazi.gps.ACTION_TEMP_PAUSE"
         const val ACTION_TEMP_RESUME = "com.kazi.gps.ACTION_TEMP_RESUME"
         const val ACTION_REFRESH_PROVIDERS = "com.kazi.gps.ACTION_REFRESH_PROVIDERS"
+        const val ACTION_FIX_UPDATE = "com.kazi.gps.FIX_UPDATE"
         const val LOCAL_BRIDGE_PORT = 47832
 
         @Volatile
@@ -117,7 +119,10 @@ class RootMockLocationService : Service() {
         bridgeRunning = true
         Thread({
             try {
-                val server = ServerSocket(LOCAL_BRIDGE_PORT, 16, InetAddress.getByName("127.0.0.1"))
+                val server = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), LOCAL_BRIDGE_PORT), 16)
+                }
                 localBridgeSocket = server
                 while (bridgeRunning && !server.isClosed) {
                     try {
@@ -152,6 +157,26 @@ class RootMockLocationService : Service() {
         }, "kazi-local-bridge").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    private fun sendFixBroadcast() {
+        try {
+            val activeNow = spoofActive && !tempPausedForRealFix
+            val intent = Intent(ACTION_FIX_UPDATE).apply {
+                putExtra("lat", targetLat)
+                putExtra("lng", targetLng)
+                putExtra("accuracy", targetAccuracy)
+                putExtra("altitude", targetAltitude)
+                putExtra("speed", targetSpeed)
+                putExtra("bearing", targetBearing)
+                putExtra("jitter", jitterEnabled)
+                putExtra("active", activeNow)
+                putExtra("locked", spoofLocked)
+                putExtra("target_apps", targetAppsCsv)
+            }
+            sendBroadcast(intent)
+        } catch (_: Exception) {
         }
     }
 
@@ -240,6 +265,7 @@ class RootMockLocationService : Service() {
                 unregisterProviders()
             }
             publishFixToGlobal(force = false)
+            sendFixBroadcast()
             refreshNotificationText()
         }
 
@@ -400,11 +426,17 @@ class RootMockLocationService : Service() {
         }
     }
 
+    private var broadcastTick = 0
+
     private fun startFixTimer(periodMs: Long) {
         timer?.cancel()
         timer = Timer(true)
         timer?.scheduleAtFixedRate(object : TimerTask() {
             override fun run() {
+                broadcastTick++
+                if (broadcastTick % 2 == 0) {
+                    sendFixBroadcast()
+                }
                 if (!spoofActive || tempPausedForRealFix) return
                 if (!providersReady) return
                 injectNow()

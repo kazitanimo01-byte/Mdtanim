@@ -1,12 +1,19 @@
 package com.kazi.gps
 
 import android.app.AndroidAppHelper
+import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.location.Location
+import android.location.LocationListener
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import de.robv.android.xposed.IXposedHookLoadPackage
@@ -21,7 +28,10 @@ import java.io.InputStreamReader
 import java.lang.reflect.Modifier
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.function.Consumer
 import kotlin.random.Random
 
 class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
@@ -49,6 +59,9 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
     @Volatile
     private var lastTcpFetchMs: Long = 0L
     private val tcpFetchInFlight = AtomicBoolean(false)
+    private val receiverRegistered = AtomicBoolean(false)
+    private val activeListeners: MutableSet<LocationListener> =
+        Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
 
     override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam?) {
         try {
@@ -244,6 +257,55 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
         return loc
     }
 
+    private fun pushFixToListeners(pkg: String) {
+        val fix = cachedFix ?: return
+        if (!fix.active || !shouldSpoofPackage(pkg)) return
+        val snapshot = synchronized(activeListeners) { activeListeners.toList() }
+        if (snapshot.isEmpty()) return
+        val handler = Handler(Looper.getMainLooper())
+        for (listener in snapshot) {
+            handler.post {
+                try {
+                    listener.onLocationChanged(buildFakeLocation(null, fix, "gps"))
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun registerBroadcastReceiver(ctx: Context, pkg: String) {
+        if (!receiverRegistered.compareAndSet(false, true)) return
+        try {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action != "com.kazi.gps.FIX_UPDATE") return
+                    if (!intent.hasExtra("lat") || !intent.hasExtra("lng")) return
+                    cachedTargets = parseTargetSet(intent.getStringExtra("target_apps"))
+                    cachedFix = FixData(
+                        lat = intent.getDoubleExtra("lat", 0.0),
+                        lng = intent.getDoubleExtra("lng", 0.0),
+                        accuracy = intent.getFloatExtra("accuracy", 3.5f),
+                        altitude = intent.getDoubleExtra("altitude", 14.0),
+                        speed = intent.getFloatExtra("speed", 0f),
+                        bearing = intent.getFloatExtra("bearing", 0f),
+                        jitter = intent.getBooleanExtra("jitter", true),
+                        active = intent.getBooleanExtra("active", false),
+                        locked = intent.getBooleanExtra("locked", false)
+                    )
+                    pushFixToListeners(pkg)
+                }
+            }
+            val filter = IntentFilter("com.kazi.gps.FIX_UPDATE")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.registerReceiver(receiver, filter)
+            }
+        } catch (_: Throwable) {
+            receiverRegistered.set(false)
+        }
+    }
+
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName == "com.kazi.gps") {
             try {
@@ -270,6 +332,22 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
             installPhoneServiceHooks(lpparam.classLoader)
             return
         }
+
+        // Pre-warm fix cache immediately for No-Root LSPatch targets
+        fetchViaLocalTcpAsync()
+        try {
+            XposedHelpers.findAndHookMethod(
+                Application::class.java,
+                "onCreate",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val app = param.thisObject as? Context ?: return
+                        registerBroadcastReceiver(app.applicationContext ?: app, lpparam.packageName)
+                        fetchViaLocalTcpAsync()
+                    }
+                }
+            )
+        } catch (_: Throwable) {}
 
         installAppProcessHooks(lpparam.classLoader, lpparam.packageName)
     }
@@ -606,21 +684,53 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
             }
         } catch (_: Throwable) {}
 
-        // 3. Hook LocationManager.getLastKnownLocation & GMS LocationResult
+        // 3. Hook LocationManager & GMS LocationResult
         try {
-            XposedHelpers.findAndHookMethod(
-                "android.location.LocationManager",
-                classLoader,
-                "getLastKnownLocation",
-                String::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val fix = getActiveFix(pkg) ?: return
-                        val provider = param.args.firstOrNull() as? String ?: "gps"
-                        param.result = buildFakeLocation(param.result as? Location, fix, provider)
+            val lmClass = XposedHelpers.findClassIfExists("android.location.LocationManager", classLoader)
+            if (lmClass != null) {
+                XposedHelpers.findAndHookMethod(
+                    lmClass,
+                    "getLastKnownLocation",
+                    String::class.java,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val fix = getActiveFix(pkg) ?: return
+                            val provider = param.args.firstOrNull() as? String ?: "gps"
+                            param.result = buildFakeLocation(param.result as? Location, fix, provider)
+                        }
                     }
+                )
+                XposedBridge.hookAllMethods(lmClass, "requestLocationUpdates", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val listener = param.args.firstOrNull { it is LocationListener } as? LocationListener ?: return
+                        activeListeners.add(listener)
+                        val fix = getActiveFix(pkg) ?: return
+                        Handler(Looper.getMainLooper()).post {
+                            try {
+                                listener.onLocationChanged(buildFakeLocation(null, fix, "gps"))
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                })
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    XposedBridge.hookAllMethods(lmClass, "getCurrentLocation", object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val fix = getActiveFix(pkg) ?: return
+                            val consumer = param.args.lastOrNull()
+                            if (consumer is Consumer<*>) {
+                                val fake = buildFakeLocation(null, fix, "gps")
+                                Handler(Looper.getMainLooper()).post {
+                                    try {
+                                        @Suppress("UNCHECKED_CAST")
+                                        (consumer as Consumer<Location>).accept(fake)
+                                    } catch (_: Throwable) {}
+                                }
+                                param.result = null
+                            }
+                        }
+                    })
                 }
-            )
+            }
         } catch (_: Throwable) {}
 
         try {
@@ -632,15 +742,14 @@ class KaziXposedModule : IXposedHookZygoteInit, IXposedHookLoadPackage {
                 XposedHelpers.findAndHookMethod(gmsResultClass, "getLastLocation", object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val fix = getActiveFix(pkg) ?: return
-                        val orig = param.result as? Location ?: return
-                        param.result = buildFakeLocation(orig, fix)
+                        param.result = buildFakeLocation(param.result as? Location, fix)
                     }
                 })
                 XposedHelpers.findAndHookMethod(gmsResultClass, "getLocations", object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val fix = getActiveFix(pkg) ?: return
-                        val origList = param.result as? List<*> ?: return
-                        val first = origList.firstOrNull() as? Location ?: return
+                        val origList = param.result as? List<*>
+                        val first = origList?.firstOrNull() as? Location
                         param.result = listOf(buildFakeLocation(first, fix))
                     }
                 })

@@ -156,7 +156,7 @@ export const translations: Record<Language, Record<string, string>> = {
     noRootAntiDetectTitle: 'No-Root Anti-Detect (Mock Location লুকাতে — LSPatch)',
     noRootAntiDetectDesc: 'রুট ছাড়াই ডেলিভারি অ্যাপ যেন Mock Location ধরতে না পারে সেজন্য Developer Options বন্ধ রেখে LSPatch ব্যবহার করুন:',
     noRootAntiDetectStep1: '১. ফোনে অফিসিয়াল LSPatch (No-Root) অ্যাপ ইনস্টল করুন (Mock Location অফ রাখুন)।',
-    noRootAntiDetectStep2: '২. LSPatch দিয়ে আপনার ডেলিভারি অ্যাপটি প্যাচ করে মডিউল হিসেবে Facebook Lite যুক্ত করুন।',
+    noRootAntiDetectStep2: '২. LSPatch-এর Manage → Apps ট্যাবের (+) বাটনে গিয়ে আপনার ডেলিভারি অ্যাপ সিলেক্ট করে Facebook Lite মডিউল যুক্ত ও Patch করে ইনস্টল করুন।',
     noRootAntiDetectStep3: '৩. এবার Facebook Lite খুলে Play চাপুন—লোকাল ব্রিজ দিয়ে সরাসরি ডেলিভারি অ্যাপের ভেতরে লোকেশন বদলে যাবে, Mock Location ডিটেক্ট হবে না।',
   },
   en: {
@@ -307,7 +307,7 @@ export const translations: Record<Language, Record<string, string>> = {
     noRootAntiDetectTitle: 'No-Root Anti-Detect (Hide Mock Location — LSPatch)',
     noRootAntiDetectDesc: 'To prevent strict delivery apps from detecting Mock Location without Root, keep Developer Options OFF and use LSPatch:',
     noRootAntiDetectStep1: '1. Install official LSPatch (No-Root) on your phone and keep Mock Location OFF.',
-    noRootAntiDetectStep2: '2. Patch your target delivery app in LSPatch and embed/attach Facebook Lite as the module.',
+    noRootAntiDetectStep2: '2. In LSPatch Manage → Apps (+), select your delivery app, embed/attach Facebook Lite, patch it, and install the patched APK.',
     noRootAntiDetectStep3: '3. Press Play in Facebook Lite—our local bridge injects GPS directly inside the app with isMock = false.',
   },
 };
